@@ -34,7 +34,12 @@ dependencies = [
 [[ cli_name ]] = "[[ package_name ]].cli:app"
 [% endif %]
 [project.urls]
-Repository = "https://github.com/[[ github_owner ]]/[[ project_name ]]"
+Homepage = "https://dragonhound.dev/packages/[[ site_slug ]]/"
+Documentation = "https://docs.dragonhound.dev/packages/[[ site_slug ]]/"
+[% if demo_url %]Demo = "[[ demo_url ]]"
+[% endif %]Repository = "https://github.com/[[ github_owner ]]/[[ project_name ]]"
+Issues = "https://github.com/[[ github_owner ]]/[[ project_name ]]/issues"
+Changelog = "https://github.com/[[ github_owner ]]/[[ project_name ]]/blob/dev/CHANGELOG.md"
 
 [tool.hatch.version]
 source = "vcs"
