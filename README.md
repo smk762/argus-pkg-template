@@ -46,6 +46,8 @@ changes — handy for propagating CI/release/tooling updates across the suite.
 | `project_name`      | —                                | Distribution / pip name (e.g. `argus-widget`).      |
 | `package_name`      | `project_name` with `-`→`_`      | Python import name.                                 |
 | `description`       | —                                | One-liner for pyproject + README.                   |
+| `site_slug`         | `project_name` without `argus-`  | Package page `dragonhound.dev/packages/<slug>/` and docs page: PyPI `Homepage`/`Documentation` and the README badges. |
+| `demo_url`          | blank                            | Live demo URL: adds a `Demo` project URL and a README badge when set. |
 | `author`            | `smk762`                         | Author in pyproject and LICENSE.                    |
 | `github_owner`      | `smk762`                         | GitHub owner used in links and the argus-ci workflow calls. |
 | `brand_mark`        | `false`                          | README title is the package lockup from argus-cortex `brand/` (light/dark). Turn on once `brand/packages/<name>/` exists. |
