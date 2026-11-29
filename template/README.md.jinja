@@ -8,7 +8,11 @@
 [% endif %]
 [[ description ]]
 
-Part of the [Argus suite](https://github.com/[[ github_owner ]]?tab=repositories&q=argus).
+[![dragonhound.dev](https://img.shields.io/badge/dragonhound.dev-[[ project_name | replace('-', '--') ]]-1d5f74)](https://dragonhound.dev/packages/[[ site_slug ]]/)
+[![Docs](https://img.shields.io/badge/docs-docs.dragonhound.dev-2a4a7a)](https://docs.dragonhound.dev/packages/[[ site_slug ]]/)
+[% if demo_url %][![Live demo](https://img.shields.io/badge/live_demo-[[ demo_url | replace('https://', '') | replace('/', '') ]]-8f6210)]([[ demo_url ]])
+[% endif %]
+Part of the [Argus suite](https://dragonhound.dev/#suite).
 
 ## Install
 

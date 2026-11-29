@@ -34,6 +34,16 @@ brand_mark:
   help: "Use the package's lockup from argus-cortex brand/ as the README title? (Only once a mark for it exists in brand/packages/)"
   default: false
 
+site_slug:
+  type: str
+  help: "Package page slug: https://dragonhound.dev/packages/<slug>/ (PyPI Homepage, README badge)"
+  default: "[[ project_name | replace('argus-', '') ]]"
+
+demo_url:
+  type: str
+  help: "Live demo URL (e.g. https://atlas.dragonhound.dev/), blank if none"
+  default: ""
+
 author:
   type: str
   default: "smk762"
