@@ -46,8 +46,12 @@ jobs:
             --data project_name=argus-render-check --data description="Render check" \
             --data has_cli=${{ matrix.has_cli }} --data has_server=${{ matrix.has_server }} \
             --data python_min=${{ matrix.python_min }} --data gpu_variant=${{ matrix.gpu_variant }}
-      - name: No stock Jinja delimiters survived
-        run: uv run --no-project --with pyyaml python scripts/check_template.py --rendered "$RUNNER_TEMP/out"
+      - name: No stock Jinja delimiters survived; the ADR template matches argus-cortex's
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/cortex-adr-template.md" \
+            https://raw.githubusercontent.com/smk762/argus-cortex/dev/docs/adr/0000-template.md
+          uv run --no-project --with pyyaml python scripts/check_template.py --rendered "$RUNNER_TEMP/out" \
+            --cortex-adr-template "$RUNNER_TEMP/cortex-adr-template.md"
       - name: The rendered package installs, lints and passes its tests
         working-directory: ${{ runner.temp }}/out
         run: |
