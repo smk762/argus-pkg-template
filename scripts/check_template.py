@@ -11,8 +11,11 @@
     `{{version}}` must pass through.
     The rendered CLAUDE.md keeps the argus-suite block (argus-ci's suite-check needs it) and links
     the suite map on `dev`, never on `main`.
+  * With --cortex-adr-template FILE as well: each render's docs/adr/0000-template.md is argus-cortex's
+    docs/adr/0000-template.md (FILE), apart from the ADR-0001 link, which has to be absolute in a package
+    repo. Line wrapping is ignored. Render with the default `author` / `github_owner` for this.
 
-Usage: check_template.py [--rendered DIR ...]   (needs PyYAML)
+Usage: check_template.py [--rendered DIR ...] [--cortex-adr-template FILE]   (needs PyYAML)
 """
 from __future__ import annotations
 
@@ -84,10 +87,33 @@ def seed(rendered: Path) -> list[str]:
     return out
 
 
+ADR_0001 = "0001-record-architecture-decisions.md"
+# The one edit the copy makes to cortex's text: a relative link to ADR-0001 is dead outside cortex.
+ADR_LINK_IN_CORTEX = f"See [ADR-0001]({ADR_0001})"
+ADR_LINK_IN_PACKAGE = f"See the suite's [ADR-0001](https://github.com/smk762/argus-cortex/blob/dev/docs/adr/{ADR_0001})"
+
+
+def adr_template_drift(rendered: Path, cortex: str) -> list[str]:
+    try:
+        ours = (rendered / "docs" / "adr" / "0000-template.md").read_text(encoding="utf-8")
+    except OSError:
+        return ["the render has no docs/adr/0000-template.md"]
+    if ADR_LINK_IN_CORTEX not in cortex:
+        return [f"argus-cortex's ADR template no longer says `{ADR_LINK_IN_CORTEX}`: update check_template.py"]
+    def flat(s: str) -> str:
+        return " ".join(s.split())
+    if flat(ours) != flat(cortex.replace(ADR_LINK_IN_CORTEX, ADR_LINK_IN_PACKAGE)):
+        return [("docs/adr/0000-template.md has drifted from argus-cortex's: copy it into "
+                 "template/docs/adr/0000-template.md.jinja, keeping the templated `deciders` and ADR-0001 link")]
+    return []
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--rendered", nargs="*", default=[], type=Path)
+    ap.add_argument("--cortex-adr-template", type=Path)
     a = ap.parse_args(argv)
+    cortex_adr = a.cortex_adr_template.read_text(encoding="utf-8") if a.cortex_adr_template else None
     errors = []
     qs = questions()
     for k in unanswerable(qs):
@@ -100,6 +126,8 @@ def main(argv: list[str] | None = None) -> int:
     for d in a.rendered:
         errors += [f"stock Jinja delimiter survived the render: {s}" for s in stray(d)]
         errors += seed(d)
+        if cortex_adr is not None:
+            errors += adr_template_drift(d, cortex_adr)
     for e in errors:
         print(f"::error::{e}")
     print(f"{len(errors)} problem(s)")

@@ -18,6 +18,7 @@ What you get:
   - kept as a *top-level* workflow because PyPI trusted publishing can't run inside a reusable workflow
 - `src/` layout, `py.typed`, a smoke test, MIT license
 - a starter `CLAUDE.md` — agent orientation seeded with the suite conventions, ready to flesh out
+- `docs/adr/` — the suite's ADR template and an empty index. `copier update` refreshes the template but never the index (`_skip_if_exists`), and leaves a repo's own ADRs alone
 
 ## Create a new package
 

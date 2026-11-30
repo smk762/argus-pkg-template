@@ -44,6 +44,9 @@ it **UNENFORCED** until something checks it. When a rule bites, add a check rath
 [% endif %][% if has_server %]- `server/` — FastAPI app (`server.app:app`); optional `[server]` extra. Reuse argus-cortex's write-guard / env-flag helpers for any state-changing route.
 [% endif %]- `models.py` — if this package has a wire contract, keep the Pydantic types here and treat them as the API surface.
 
+`docs/adr/` — this repo's architecture decision records. Start one from `0000-template.md` and add it to the index
+(`README.md`). Suite-wide decisions live in argus-cortex's `docs/adr/`.
+
 ## Commands
 
 ```bash
