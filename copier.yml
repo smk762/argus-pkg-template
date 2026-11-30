@@ -11,10 +11,12 @@ _envops:
   comment_start_string: "[#"
   comment_end_string: "#]"
 
-# Seeded on `copier copy` only. A repo's changelog is its own history: `copier update`
-# never touches an existing one.
+# Seeded on `copier copy` only. A repo's changelog and ADR index are its own history:
+# `copier update` never touches an existing one. (A repo's ADRs themselves are files the
+# template doesn't have, so an update leaves them alone anyway.)
 _skip_if_exists:
   - CHANGELOG.md
+  - docs/adr/README.md
 
 project_name:
   type: str
