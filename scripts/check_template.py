@@ -12,8 +12,8 @@
     The rendered CLAUDE.md keeps the argus-suite block (argus-ci's suite-check needs it) and links
     the suite map on `dev`, never on `main`.
   * With --cortex-adr-template FILE as well: each render's docs/adr/0000-template.md is argus-cortex's
-    docs/adr/0000-template.md (FILE), apart from the ADR-0001 link, which has to be absolute in a package
-    repo. Line wrapping is ignored. Render with the default `author` / `github_owner` for this.
+    docs/adr/0000-template.md (FILE). Line wrapping is ignored. Render with the default `author` /
+    `github_owner` for this: the copy templates `deciders` and the owner in the ADR-0001 link.
 
 Usage: check_template.py [--rendered DIR ...] [--cortex-adr-template FILE]   (needs PyYAML)
 """
@@ -87,24 +87,14 @@ def seed(rendered: Path) -> list[str]:
     return out
 
 
-ADR_0001 = "0001-record-architecture-decisions.md"
-# The one edit the copy makes to cortex's text: a relative link to ADR-0001 is dead outside cortex.
-ADR_LINK_IN_CORTEX = f"See [ADR-0001]({ADR_0001})"
-ADR_LINK_IN_PACKAGE = f"See the suite's [ADR-0001](https://github.com/smk762/argus-cortex/blob/dev/docs/adr/{ADR_0001})"
-
-
 def adr_template_drift(rendered: Path, cortex: str) -> list[str]:
     try:
         ours = (rendered / "docs" / "adr" / "0000-template.md").read_text(encoding="utf-8")
     except OSError:
         return ["the render has no docs/adr/0000-template.md"]
-    if ADR_LINK_IN_CORTEX not in cortex:
-        return [f"argus-cortex's ADR template no longer says `{ADR_LINK_IN_CORTEX}`: update check_template.py"]
-    def flat(s: str) -> str:
-        return " ".join(s.split())
-    if flat(ours) != flat(cortex.replace(ADR_LINK_IN_CORTEX, ADR_LINK_IN_PACKAGE)):
+    if " ".join(ours.split()) != " ".join(cortex.split()):
         return [("docs/adr/0000-template.md has drifted from argus-cortex's: copy it into "
-                 "template/docs/adr/0000-template.md.jinja, keeping the templated `deciders` and ADR-0001 link")]
+                 "template/docs/adr/0000-template.md.jinja, keeping `deciders` and the link's owner templated")]
     return []
 
 

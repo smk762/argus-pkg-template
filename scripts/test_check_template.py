@@ -57,18 +57,22 @@ class Checks(unittest.TestCase):
                 "<!-- argus-suite -->\nx/argus-cortex/blob/dev/SUITE.md\nx/argus-cortex/blob/main/SUITE.md\n")
             self.assertEqual(ct.seed(Path(d)), ["the rendered CLAUDE.md links the suite map on main"])
 
-    def test_the_adr_template_may_differ_from_cortex_only_in_the_link_and_wrapping(self):
-        cortex = "---\ndeciders: [smk762]\n---\n\nAdd a row. See [ADR-0001](0001-record-architecture-decisions.md) for\nthe rules.\n"
-        ours = ("---\ndeciders: [smk762]\n---\n\nAdd a row. See the suite's\n[ADR-0001](https://github.com/smk762/"
-                "argus-cortex/blob/dev/docs/adr/0001-record-architecture-decisions.md) for the rules.\n")
+    def test_the_adr_template_may_differ_from_cortex_only_in_wrapping(self):
+        cortex = ("---\ndeciders: [smk762]\n---\n\nAdd a row. See the suite's\n[ADR-0001](https://github.com/smk762/"
+                  "argus-cortex/blob/dev/docs/adr/0001-record-architecture-decisions.md) for\nthe rules.\n")
+        ours = cortex.replace("for\nthe rules.", "for the\nrules.")
         with tempfile.TemporaryDirectory() as d:
+            self.assertIn("no docs/adr/0000-template.md", ct.adr_template_drift(Path(d), cortex)[0])
             adr = Path(d) / "docs" / "adr"
             adr.mkdir(parents=True)
             (adr / "0000-template.md").write_text(ours)
             self.assertEqual(ct.adr_template_drift(Path(d), cortex), [])
             (adr / "0000-template.md").write_text(ours.replace("Add a row.", "Add a line."))
             self.assertEqual(len(ct.adr_template_drift(Path(d), cortex)), 1)
-            self.assertIn("no longer says", ct.adr_template_drift(Path(d), cortex.replace("See [", "Read ["))[0])
+            # A relative link, which is dead outside cortex, is drift too.
+            (adr / "0000-template.md").write_text(
+                "---\ndeciders: [smk762]\n---\n\nAdd a row. See [ADR-0001](0001-record-architecture-decisions.md) for the rules.\n")
+            self.assertEqual(len(ct.adr_template_drift(Path(d), cortex)), 1)
 
     def test_this_template_passes(self):
         self.assertEqual(ct.unanswerable(ct.questions()), [])
