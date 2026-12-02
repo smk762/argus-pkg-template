@@ -25,7 +25,7 @@ Each row names what enforces it. An **UNENFORCED** row is a known gap: when one 
 | A pre-release tag (`v0.2.0-rc1`) moving a generated image's `latest` (the `v*` trigger matches it; argus-forge and argus-puppet each patched this locally) | The package's `tests/test_image_version.py::test_only_a_final_release_moves_latest` |
 | A release tag with no GitHub Release (argus-echo v0.1.0's workflow had no job for one), or a Release with empty notes | The generated release's `github-release` job, after `publish-pypi`, with notes from the version's `CHANGELOG.md` section (it fails without one); the package's `tests/test_workflows.py::test_a_tag_gets_a_github_release_after_pypi`. `CHANGELOG.md` is seeded on `copier copy` only (`_skip_if_exists`) |
 | `copier update` overwriting a repo's ADR index or its ADRs | `docs/adr/README.md` is in `_skip_if_exists`; `render.yml`'s `update` job writes an ADR and an index row, changes the template, updates, and checks both survive |
-| A `docs/adr/0000-template.md` that drifts from argus-cortex's `docs/adr/0000-template.md` (it is a copy, with `deciders` and the ADR-0001 link templated) | `scripts/check_template.py --cortex-adr-template`, which `render.yml` runs against cortex's file on `dev`: a cortex change to the template fails this repo's CI until the copy follows |
+| A `docs/adr/0000-template.md` that drifts from argus-cortex's `docs/adr/0000-template.md` (it is a copy, with `deciders` and the owner in the ADR-0001 link templated; the rendered text is cortex's) | `scripts/check_template.py --cortex-adr-template`, which `render.yml` runs against cortex's file on `dev`: a cortex change to the template fails this repo's CI until the copy follows |
 | A seed whose Branches text differs from the suite's shared rule | **UNENFORCED** |
 
 ## Layout
@@ -33,6 +33,7 @@ Each row names what enforces it. An **UNENFORCED** row is a known gap: when one 
 - `copier.yml` — questions + `_envops`. **Critical:** Jinja delimiters are remapped to `[[ ]]` / `[% %]` / `[# #]` so that GitHub Actions `${{ }}` and Docker `{{ }}` pass through workflow templates untouched. Use those delimiters, not the stock `{{ }}`.
 - `template/` — the scaffold (`_subdirectory: template`). Every file is `*.jinja` and is rendered on `copier copy`. Filenames themselves template: `src/[[ package_name ]]/`.
 - `README.md` — documents the questions table (CI checks it matches `copier.yml`).
+- `docs/adr/` — this repo's own decision records (ADRs). Not part of the scaffold: a package's `docs/adr/` comes from `template/docs/adr/`.
 - `scripts/check_template.py` — the template's own checks; `.github/workflows/render.yml` runs them with a render matrix.
 
 ## Working on the template
