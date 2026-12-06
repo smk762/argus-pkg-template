@@ -131,12 +131,14 @@ jobs:
 
   release-tag:
     # The tag the image jobs build: the pushed one, or on a cortex dispatch the
-    # newest final release. A pre-release never moved `latest`, so a dispatch
-    # does not rebuild one.
+    # newest final release. `final` says whether the tag is a final vX.Y.Z: only
+    # then does the image move `latest`, so neither v0.2.0-rc1 nor the PEP 440
+    # v0.2.0rc1 does, and a dispatch never rebuilds a pre-release.
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       sha: ${{ steps.tag.outputs.sha }}
+      final: ${{ steps.tag.outputs.final }}
     steps:
       - uses: actions/checkout@v7
         if: github.event_name == 'repository_dispatch'
@@ -147,6 +149,8 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" != repository_dispatch ]; then
             echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
             echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            if echo "$GITHUB_REF_NAME" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'; then final=true; else final=false; fi
+            echo "final=$final" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           refs=$(git ls-remote --tags origin 'refs/tags/v*')
@@ -160,6 +164,7 @@ jobs:
           echo "Rebuilding $tag ($sha) for cortex $CORTEX_VERSION."
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "final=true" >> "$GITHUB_OUTPUT"
 
   publish-image:
     runs-on: ubuntu-latest
@@ -203,9 +208,9 @@ jobs:
             type=semver,pattern={{version}},value=${{ needs.release-tag.outputs.tag }}
             type=semver,pattern={{major}}.{{minor}},value=${{ needs.release-tag.outputs.tag }}
             # Only a final release moves `latest`. The trigger is `v*`, so without
-            # this guard a `v0.2.0-rc1` tag would repoint every `:latest` user at a
-            # candidate (tests/test_image_version.py checks it).
-            type=raw,value=latest,enable=${{ !contains(needs.release-tag.outputs.tag, '-') }}
+            # this guard a `v0.2.0-rc1` or `v0.2.0rc1` tag would repoint every
+            # `:latest` user at a candidate (tests/test_image_version.py checks it).
+            type=raw,value=latest,enable=${{ needs.release-tag.outputs.final == 'true' }}
 [% if gpu_variant %]      # The package version, from the tag: meta's version carries the "-gpu" suffix.
       - id: ver
         env:
