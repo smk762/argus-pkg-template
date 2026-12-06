@@ -1,11 +1,10 @@
-"""Unit tests for the template checks (stdlib unittest)."""
-import sys
+"""Unit tests for the template checks (stdlib unittest). Run from the repo root:
+``python -m unittest scripts/test_check_template.py``."""
 import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import check_template as ct  # noqa: E402
+from scripts import check_template as ct
 
 
 class Checks(unittest.TestCase):
