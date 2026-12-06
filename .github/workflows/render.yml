@@ -18,8 +18,8 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       - run: uv run --no-project --with pyyaml python -m unittest scripts/test_check_template.py
       - run: uv run --no-project --with pyyaml python scripts/check_template.py
 
@@ -36,10 +36,10 @@ jobs:
           - { has_cli: true, has_server: true, python_min: "3.11", gpu_variant: true }
           - { has_cli: false, has_server: false, python_min: "3.12", gpu_variant: true }
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # copier renders from the git HEAD
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       - name: Render
         run: |
           uvx copier copy --trust --defaults --vcs-ref HEAD . "$RUNNER_TEMP/out" \
@@ -66,10 +66,10 @@ jobs:
     # `copier update` must keep what a repo wrote in docs/adr/: its ADRs, and its index (`_skip_if_exists`).
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       - name: Render, write an ADR, change the template, update
         env:
           GIT_AUTHOR_NAME: ci
