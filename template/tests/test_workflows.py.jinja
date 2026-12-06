@@ -86,6 +86,13 @@ def _release_notes(changelog: str, version: str) -> str:
     ).stdout
 
 
+def test_branch_rules_calls_the_shared_workflow() -> None:
+    """CLAUDE.md "Branches" cites this file; it calls argus-ci at the same @v1 pin as the other callers."""
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "branch-rules.yml").read_text())
+    uses = workflow["jobs"]["branch-rules"]["uses"]
+    assert uses == "[[ github_owner ]]/argus-ci/.github/workflows/branch-rules.yml@v1"
+
+
 def test_release_notes_are_the_versions_changelog_section() -> None:
     changelog = "# Changelog\n\n## [Unreleased]\n\n## [1.2.0] - 2026-01-02\n\n- New thing\n\n## [1.1.0]\n\n- Old\n"
     assert _release_notes(changelog, "1.2.0").strip() == "- New thing"
