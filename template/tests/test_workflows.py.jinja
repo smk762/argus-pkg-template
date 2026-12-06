@@ -86,11 +86,18 @@ def _release_notes(changelog: str, version: str) -> str:
     ).stdout
 
 
-def test_branch_rules_calls_the_shared_workflow() -> None:
-    """CLAUDE.md "Branches" cites this file; it calls argus-ci at the same @v1 pin as the other callers."""
-    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "branch-rules.yml").read_text())
-    uses = workflow["jobs"]["branch-rules"]["uses"]
-    assert uses == "[[ github_owner ]]/argus-ci/.github/workflows/branch-rules.yml@v1"
+def test_branch_rules_calls_argus_ci_at_the_other_callers_pin() -> None:
+    """CLAUDE.md cites branch-rules.yml; it calls argus-ci at the same ref as ci.yml and suite.yml."""
+    prefix = "[[ github_owner ]]/argus-ci/.github/workflows/"
+
+    def argus_ci_calls(name: str) -> dict[str, str]:
+        jobs = yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text())["jobs"]
+        return {job: spec["uses"] for job, spec in jobs.items() if spec.get("uses", "").startswith(prefix)}
+
+    others = {**argus_ci_calls("ci.yml"), **argus_ci_calls("suite.yml")}
+    pins = {uses.rpartition("@")[2] for uses in others.values()}
+    assert len(pins) == 1, f"the argus-ci callers disagree on a pin: {others}"
+    assert argus_ci_calls("branch-rules.yml") == {"branch-rules": f"{prefix}branch-rules.yml@{pins.pop()}"}
 
 
 def test_release_notes_are_the_versions_changelog_section() -> None:

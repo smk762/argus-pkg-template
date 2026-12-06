@@ -52,6 +52,20 @@ jobs:
             https://raw.githubusercontent.com/smk762/argus-cortex/dev/docs/adr/0000-template.md
           uv run --no-project --with pyyaml python scripts/check_template.py --rendered "$RUNNER_TEMP/out" \
             --cortex-adr-template "$RUNNER_TEMP/cortex-adr-template.md"
+      - name: Every argus-ci workflow the render calls exists at its ref
+        # actionlint doesn't fetch remote reusable workflows, so a caller of one argus-ci hasn't released
+        # renders, lints and tests clean, then fails at startup in every package.
+        working-directory: ${{ runner.temp }}/out
+        run: |
+          set -euo pipefail
+          status=0
+          for call in $(grep -hoE '[A-Za-z0-9_.-]+/argus-ci/\.github/workflows/[A-Za-z0-9_.-]+@[A-Za-z0-9_./-]+' .github/workflows/*.yml | sort -u); do
+            repo_path=${call%@*} ref=${call##*@}
+            owner=${repo_path%%/*} rest=${repo_path#*/argus-ci/}
+            curl -fsSL -o /dev/null "https://raw.githubusercontent.com/$owner/argus-ci/$ref/$rest" \
+              || { echo "::error::$call: not in argus-ci at $ref (release it and move the tag first)"; status=1; }
+          done
+          exit $status
       - name: The rendered package installs, lints and passes its tests
         working-directory: ${{ runner.temp }}/out
         run: |
