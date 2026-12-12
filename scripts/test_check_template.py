@@ -56,6 +56,22 @@ class Checks(unittest.TestCase):
                 "<!-- argus-suite -->\nx/argus-cortex/blob/dev/SUITE.md\nx/argus-cortex/blob/main/SUITE.md\n")
             self.assertEqual(ct.seed(Path(d)), ["the rendered CLAUDE.md links the suite map on main"])
 
+    def test_a_render_keeps_the_hypothesis_dependency_and_profiles(self):
+        conftest = ('settings.register_profile("ci", derandomize=True)\nsettings.register_profile("dev")\n'
+                    'settings.register_profile("deep")\nsettings.load_profile(os.environ.get("HYPOTHESIS_PROFILE"))\n')
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(len(ct.property_tests(Path(d))), 2)  # no pyproject.toml, no conftest
+            (Path(d) / "tests").mkdir()
+            (Path(d) / "pyproject.toml").write_text(
+                '[project.optional-dependencies]\ndev = ["pytest>=8.0", "hypothesis>=6.100"]\n')
+            (Path(d) / "tests" / "conftest.py").write_text(conftest)
+            self.assertEqual(ct.property_tests(Path(d)), [])
+            (Path(d) / "pyproject.toml").write_text(
+                '[project.optional-dependencies]\ndev = ["pytest>=8.0", "hypothesis-jsonschema"]\n')
+            self.assertEqual(len(ct.property_tests(Path(d))), 1)
+            (Path(d) / "tests" / "conftest.py").write_text(conftest.replace('"deep"', '"long"').replace("load_", "get_"))
+            self.assertEqual(len(ct.property_tests(Path(d))), 3)
+
     def test_the_adr_template_may_differ_from_cortex_only_in_wrapping(self):
         cortex = ("---\ndeciders: [smk762]\n---\n\nAdd a row. See the suite's\n[ADR-0001](https://github.com/smk762/"
                   "argus-cortex/blob/dev/docs/adr/0001-record-architecture-decisions.md) for\nthe rules.\n")

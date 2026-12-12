@@ -11,6 +11,8 @@
     `{{version}}` must pass through.
     The rendered CLAUDE.md keeps the argus-suite block (argus-ci's suite-check needs it) and links
     the suite map on `dev`, never on `main`.
+    The rendered pyproject.toml keeps `hypothesis` in its `dev` extra, and tests/conftest.py registers the
+    `ci`, `dev` and `deep` profiles and loads one from `HYPOTHESIS_PROFILE`.
   * With --cortex-adr-template FILE as well: each render's docs/adr/0000-template.md is argus-cortex's
     docs/adr/0000-template.md (FILE). Line wrapping is ignored. Render with the default `author` /
     `github_owner` for this: the copy templates `deciders` and the owner in the ADR-0001 link.
@@ -22,6 +24,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 import yaml
@@ -87,6 +90,29 @@ def seed(rendered: Path) -> list[str]:
     return out
 
 
+def property_tests(rendered: Path) -> list[str]:
+    out = []
+    try:
+        project = tomllib.loads((rendered / "pyproject.toml").read_text(encoding="utf-8")).get("project", {})
+    except (OSError, tomllib.TOMLDecodeError):
+        project = None
+        out.append("the render has no readable pyproject.toml")
+    if project is not None:
+        dev = project.get("optional-dependencies", {}).get("dev", [])
+        if not any(re.match(r"hypothesis\b(?!-)", str(d).strip(), re.IGNORECASE) for d in dev):
+            out.append("the rendered pyproject.toml has no `hypothesis` in its `dev` extra")
+    try:
+        conftest = (rendered / "tests" / "conftest.py").read_text(encoding="utf-8")
+    except OSError:
+        return out + ["the render has no tests/conftest.py"]
+    for profile in ("ci", "dev", "deep"):
+        if not re.search(rf"""register_profile\(\s*["']{profile}["']""", conftest):
+            out.append(f"the rendered tests/conftest.py doesn't register the `{profile}` Hypothesis profile")
+    if "load_profile(" not in conftest or "HYPOTHESIS_PROFILE" not in conftest:
+        out.append("the rendered tests/conftest.py doesn't load a Hypothesis profile from HYPOTHESIS_PROFILE")
+    return out
+
+
 def adr_template_drift(rendered: Path, cortex: str) -> list[str]:
     try:
         ours = (rendered / "docs" / "adr" / "0000-template.md").read_text(encoding="utf-8")
@@ -116,6 +142,7 @@ def main(argv: list[str] | None = None) -> int:
     for d in a.rendered:
         errors += [f"stock Jinja delimiter survived the render: {s}" for s in stray(d)]
         errors += seed(d)
+        errors += property_tests(d)
         if cortex_adr is not None:
             errors += adr_template_drift(d, cortex_adr)
     for e in errors:
