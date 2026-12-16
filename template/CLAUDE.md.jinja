@@ -59,6 +59,10 @@ make format    # ruff format + --fix
 
 Run one test: `uv run --no-sync pytest tests/test_x.py::test_name -q`.
 
+Property tests use Hypothesis; `tests/conftest.py` holds its profiles. CI runs a fixed set of examples and a local run
+explores new ones. `HYPOTHESIS_PROFILE=deep make test` runs thousands per test: use it when a parser or a lifecycle
+changes, and pin any failing input it finds as an `@example` with the fix.
+
 ## Conventions & gotchas
 
 - **Versioning is git-tag-derived** (`hatch-vcs`). Never hand-edit a version (`tests/test_project_rules.py`); `src/[[ package_name ]]/_version.py` is generated (gitignored). Tag `vX.Y.Z` to release.

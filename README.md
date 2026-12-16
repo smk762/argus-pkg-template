@@ -17,6 +17,9 @@ What you get:
 - **Release** to PyPI (OIDC trusted publishing) + GHCR on `v*` tags
   - kept as a *top-level* workflow because PyPI trusted publishing can't run inside a reusable workflow
 - `src/` layout, `py.typed`, a smoke test, MIT license
+- [Hypothesis](https://hypothesis.readthedocs.io) for property tests: the `dev` extra, `tests/conftest.py` with the
+  suite's profiles (`ci` runs a fixed set of examples, `dev` explores, `HYPOTHESIS_PROFILE=deep` runs thousands), and
+  one example in `tests/test_image_version.py`
 - a starter `CLAUDE.md` — agent orientation seeded with the suite conventions, ready to flesh out
 - `docs/adr/` — the suite's ADR template and an empty index. `copier update` refreshes the template but never the index (`_skip_if_exists`), and leaves a repo's own ADRs alone
 
