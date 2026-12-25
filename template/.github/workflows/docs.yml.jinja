@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   docs:
-    uses: [[ github_owner ]]/argus-ci/.github/workflows/docs-check.yml@v1
+    uses: [[ github_owner ]]/argus-ci/.github/workflows/docs-check.yml@dede893964d6c0406293986960d6100953e4a984 # v1.5.0
 [% if has_cli %]    with:
       cli-module: [[ package_name ]].cli
       cli-name: [[ cli_name ]]
