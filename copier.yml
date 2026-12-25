@@ -11,11 +11,12 @@ _envops:
   comment_start_string: "[#"
   comment_end_string: "#]"
 
-# Seeded on `copier copy` only. A repo's changelog and ADR index are its own history:
+# Seeded on `copier copy` only. A repo's changelog, ADR index and code owners are its own:
 # `copier update` never touches an existing one. (A repo's ADRs themselves are files the
 # template doesn't have, so an update leaves them alone anyway.) A repo that already has a
 # Dependabot config keeps its own.
 _skip_if_exists:
+  - .github/CODEOWNERS
   - .github/dependabot.yml
   - CHANGELOG.md
   - docs/adr/README.md

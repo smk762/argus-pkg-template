@@ -22,6 +22,7 @@ What you get:
   one example in `tests/test_image_version.py`
 - a starter `CLAUDE.md` — agent orientation seeded with the suite conventions, ready to flesh out
 - `docs/adr/` — the suite's ADR template and an empty index. `copier update` refreshes the template but never the index (`_skip_if_exists`), and leaves a repo's own ADRs alone
+- `.github/CODEOWNERS` — `github_owner` owns the workflows and the agent instructions. Seeded once: `copier update` never changes an existing one (`_skip_if_exists`)
 
 ## Create a new package
 
