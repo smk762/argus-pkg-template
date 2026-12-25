@@ -46,6 +46,7 @@ Each row names what enforces it. An **UNENFORCED** row is a known gap: when one 
   Try it with `has_cli` / `has_server` / `gpu_variant` on and off — those flags gate whole blocks (`[% if has_server %]…[% endif %]`).
 - Conditional fields use `when:` in `copier.yml` (e.g. `cli_name` only when `has_cli`). Whitespace in `[% if %]` blocks is load-bearing in rendered output (pyproject/Dockerfile) — match the existing style.
 - The **release** workflow is intentionally a top-level workflow, not a call into `argus-ci`: PyPI trusted publishing can't run inside a reusable workflow.
+- The argus-ci calls in `template/.github/workflows/` pin a release by commit SHA (argus-ci ADR-0014 retired `@v1`). Dependabot doesn't read `.jinja` files, so raise all five here by hand after an argus-ci release; a scaffolded repo's own `dependabot.yml` raises its copy.
 - When you add a new templated file, no registration is needed — Copier renders everything under `template/`. Just make sure it uses the remapped delimiters.
 
 ## Branches

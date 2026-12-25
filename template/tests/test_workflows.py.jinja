@@ -6,6 +6,7 @@ A package with ``python_min: 3.12`` once inherited a hard-coded 3.11 release mat
 from __future__ import annotations
 
 import json
+import re
 import tomllib
 from pathlib import Path
 
@@ -87,10 +88,10 @@ def _release_notes(changelog: str, version: str) -> str:
 
 
 def test_branch_rules_calls_the_shared_workflow() -> None:
-    """CLAUDE.md "Branches" cites this file; it calls argus-ci at the same @v1 pin as the other callers."""
+    """CLAUDE.md "Branches" cites this file; it calls argus-ci at a release's commit SHA, which Dependabot bumps."""
     workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "branch-rules.yml").read_text())
     uses = workflow["jobs"]["branch-rules"]["uses"]
-    assert uses == "[[ github_owner ]]/argus-ci/.github/workflows/branch-rules.yml@v1"
+    assert re.fullmatch(r"[[ github_owner ]]/argus-ci/\.github/workflows/branch-rules\.yml@[0-9a-f]{40}", uses), uses
 
 
 def test_release_notes_are_the_versions_changelog_section() -> None:
