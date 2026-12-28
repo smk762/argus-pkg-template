@@ -6,6 +6,16 @@ Guidance for AI agents working in this repo. Human-facing usage lives in [README
 
 A [Copier](https://copier.readthedocs.io) template that scaffolds new Python packages for the [Argus suite](https://github.com/smk762?tab=repositories&q=argus) with the suite's shared conventions (uv tooling, `hatch-vcs` versioning, ruff config, the `argus-ci` reusable CI workflow, PyPI+GHCR release). Existing repos pull updates with `copier update`, so **a change here propagates across the whole suite**.
 
+## Argus suite
+<!-- argus-suite: keep this block; argus-ci checks for it -->
+This repo is part of the Argus suite. The suite map below lists every sibling and what it owns; check it before
+building something a sibling may already do. **On every release, update this repo's row and capabilities in
+argus-cortex's SUITE.md** (a PR to argus-cortex in the same release).
+
+@../argus-core/SUITE.md
+
+Not checked out? Read https://github.com/smk762/argus-cortex/blob/dev/SUITE.md
+
 ## Must never happen
 
 Each row names what enforces it. An **UNENFORCED** row is a known gap: when one bites, add a check, not more prose.
