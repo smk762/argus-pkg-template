@@ -123,8 +123,9 @@ jobs:
           case "$tag" in *-*|*rc*|*a[0-9]*|*b[0-9]*) prerelease="--prerelease" ;; esac
           if gh release view "$tag" >/dev/null 2>&1; then
             # A re-run, or a Release made by hand: refresh its notes and assets rather than failing.
-            gh release edit "$tag" --notes-file notes.md
+            # `view` finds a draft too, and `edit` leaves it one unless told otherwise: publish it once it has its assets.
             gh release upload "$tag" dist/* --clobber
+            gh release edit "$tag" --draft=false --notes-file notes.md
           else
             gh release create "$tag" dist/* --verify-tag --title "$tag" --notes-file notes.md $prerelease
           fi
