@@ -58,13 +58,43 @@ def _stray_pattern(names: set[str]) -> re.Pattern[str]:
     return re.compile(r"\{%|(?<!\$)\{\{[^{}]*?\b(" + "|".join(sorted(map(re.escape, names))) + r")\b")
 
 
-def stray(rendered: Path, names: set[str] | None = None) -> list[str]:
-    pattern = _stray_pattern(names if names is not None else set(questions()))
+def _files(rendered: Path) -> list[tuple[Path, Path]]:
+    """Each file of the render, with its path inside it."""
     out = []
     for p in sorted(rendered.rglob("*")):
         rel = p.relative_to(rendered)  # an ancestor of `rendered` named .git or .venv must not skip the render
-        if not p.is_file() or ".git" in rel.parts or ".venv" in rel.parts:
+        if p.is_file() and ".git" not in rel.parts and ".venv" not in rel.parts:
+            out.append((p, rel))
+    return out
+
+
+def unreadable(rendered: Path) -> list[str]:
+    """What stray() can't look into. A file with a NUL byte is binary (a .pyc), which holds no template text."""
+    if not rendered.is_dir():
+        return [f"{rendered} is not a directory: nothing was checked"]
+    files = _files(rendered)
+    if not files:
+        return [f"{rendered} holds no files: nothing was checked"]
+    out = []
+    for p, rel in files:
+        try:
+            data = p.read_bytes()
+        except OSError as e:
+            out.append(f"{rel} can't be read ({e.strerror}), so it was not checked")
             continue
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError:
+            if b"\0" not in data:
+                out.append(f"{rel} is not UTF-8, so it was not checked")
+    return out
+
+
+def stray(rendered: Path, names: set[str] | None = None) -> list[str]:
+    """Stock delimiters left in the render. A file it can't read is skipped here: unreadable() reports it."""
+    pattern = _stray_pattern(names if names is not None else set(questions()))
+    out = []
+    for p, rel in _files(rendered):
         try:
             text = p.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
@@ -140,6 +170,7 @@ def main(argv: list[str] | None = None) -> int:
     for k in sorted(documented - qs.keys()):
         errors.append(f"README.md: the questions table lists `{k}`, which copier.yml doesn't ask")
     for d in a.rendered:
+        errors += unreadable(d)
         errors += [f"stock Jinja delimiter survived the render: {s}" for s in stray(d)]
         errors += seed(d)
         errors += property_tests(d)

@@ -1,5 +1,7 @@
 """Unit tests for the template checks (stdlib unittest). Run from the repo root:
 ``python -m unittest scripts/test_check_template.py``."""
+import contextlib
+import io
 import os
 import re
 import shutil
@@ -142,6 +144,22 @@ class Checks(unittest.TestCase):
         self.assertEqual(run(push, ["1.0.0", "1.1.0"])[1], tags)
         self.assertEqual(run(push, ["1.0.0", "1.1.0", "1.2.0"])[1], [])
         self.assertEqual(run(push, ["1.2.0"], event="push")[1], tags)  # a tag's own run always pushes
+
+    def test_a_render_that_was_not_checked_is_a_problem(self):
+        def main(rendered: Path) -> tuple[int, str]:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                return ct.main(["--rendered", str(rendered)]), out.getvalue()
+
+        with tempfile.TemporaryDirectory() as d:
+            code, out = main(Path(d) / "missing")
+            self.assertEqual(code, 1)
+            self.assertIn("missing is not a directory: nothing was checked", out)
+            self.assertIn("holds no files: nothing was checked", main(Path(d))[1])
+            (Path(d) / "latin.md").write_bytes("caf\u00e9 {{ project_name }}".encode("latin-1"))
+            (Path(d) / "module.pyc").write_bytes(b"\xe9\0")  # binary: no template text to miss
+            out = main(Path(d))[1]
+            self.assertIn("latin.md is not UTF-8, so it was not checked", out)
+            self.assertNotIn("module.pyc", out)
 
     def test_this_template_passes(self):
         self.assertEqual(ct.unanswerable(ct.questions()), [])
