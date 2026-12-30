@@ -13,6 +13,9 @@ import yaml
 from scripts import check_template as ct
 
 
+RELEASE = ct.ROOT / "template" / ".github" / "workflows" / "release.yml.jinja"
+
+
 def release_jobs() -> dict:
     """The jobs of the template's release workflow, read without a render: its Jinja tags are dropped, which keeps
     both arms of an ``[% if %]``. Good for what no tag touches, such as a job's ``needs`` and ``if``."""
@@ -142,6 +145,12 @@ class Checks(unittest.TestCase):
         self.assertEqual(run(push, ["1.0.0", "1.1.0"])[1], tags)
         self.assertEqual(run(push, ["1.0.0", "1.1.0", "1.2.0"])[1], [])
         self.assertEqual(run(push, ["1.2.0"], event="push")[1], tags)  # a tag's own run always pushes
+
+    def test_only_the_pypi_jobs_can_mint_an_oidc_token(self):
+        text = RELEASE.read_text()
+        self.assertNotIn("id-token", text[:text.index("\njobs:")])  # nothing at workflow level
+        holders = {name for name, job in release_jobs().items() if "id-token" in job.get("permissions", {})}
+        self.assertEqual(holders, {"publish-testpypi", "publish-pypi"})
 
     def test_this_template_passes(self):
         self.assertEqual(ct.unanswerable(ct.questions()), [])

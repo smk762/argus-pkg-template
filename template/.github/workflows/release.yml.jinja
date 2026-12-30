@@ -15,7 +15,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
   build:
@@ -62,6 +61,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: test-install
     environment: testpypi
+    permissions:
+      id-token: write # trusted publishing; only the two PyPI jobs can mint an OIDC token
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -83,6 +84,8 @@ jobs:
     needs: [test-install, publish-testpypi]
     if: "!cancelled() && needs.test-install.result == 'success'"
     environment: pypi
+    permissions:
+      id-token: write
     steps:
       - uses: actions/download-artifact@v8
         with:

@@ -86,6 +86,14 @@ def test_a_testpypi_failure_withholds_neither_pypi_nor_the_release() -> None:
     assert jobs["github-release"]["if"] == "!cancelled() && needs.publish-pypi.result == 'success'"
 
 
+def test_only_the_pypi_jobs_can_mint_an_oidc_token() -> None:
+    """``id-token: write`` on the whole workflow also gave it to the jobs that build and run the package's own code."""
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text())
+    assert workflow["permissions"] == {"contents": "read"}
+    holders = {name for name, job in workflow["jobs"].items() if "id-token" in job.get("permissions", {})}
+    assert holders == {"publish-testpypi", "publish-pypi"}
+
+
 def _release_notes(changelog: str, version: str) -> str:
     """The workflow's awk extraction of one version's section, run on *changelog*."""
     import subprocess
