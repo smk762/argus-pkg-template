@@ -123,8 +123,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF_NAME}"
+          # Any PEP 440 pre- or dev-release spelling: rc1, -rc.1, a, .pre1, .dev1, .post1.dev2. A .post1 alone isn't one.
           prerelease=""
-          case "$tag" in *-*|*rc*|*a[0-9]*|*b[0-9]*) prerelease="--prerelease" ;; esac
+          if echo "$tag" | grep -Eqi 'dev|[^a-z](a|b|c|rc|pre)'; then prerelease="--prerelease"; fi
           if gh release view "$tag" >/dev/null 2>&1; then
             # A re-run, or a Release made by hand: refresh its notes and assets rather than failing.
             # `view` finds a draft too, and `edit` leaves it one unless told otherwise: publish it once it has its assets.

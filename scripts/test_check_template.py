@@ -144,6 +144,17 @@ class Checks(unittest.TestCase):
         self.assertEqual(run(push, ["1.0.0", "1.1.0", "1.2.0"])[1], [])
         self.assertEqual(run(push, ["1.2.0"], event="push")[1], tags)  # a tag's own run always pushes
 
+    @unittest.skipUnless(shutil.which("bash"), "needs bash")
+    def test_a_pep_440_pre_release_tag_gets_a_pre_release(self):
+        """The generated package's tests/test_image_version.py checks every spelling against `packaging`."""
+        [script] = [s["run"] for s in release_jobs()["github-release"]["steps"] if "gh release create" in s.get("run", "")]
+        decide = script[:script.index("if gh release view")] + 'echo "$prerelease"'
+        for tag, pre in (("v1.2.0", False), ("v1.2.0.post1", False), ("v1.2.0-rc1", True), ("v1.2.0rc1", True),
+                         ("v1.2.0a", True), ("v1.2.0.pre1", True), ("v1.2.0.dev1", True)):
+            out = subprocess.run(["bash", "--norc", "-e", "-c", decide], check=True, capture_output=True, text=True,
+                                 env={"GITHUB_REF_NAME": tag, "PATH": os.environ["PATH"]}).stdout.strip()
+            self.assertEqual(out, "--prerelease" if pre else "", tag)
+
     def test_this_template_passes(self):
         self.assertEqual(ct.unanswerable(ct.questions()), [])
         self.assertEqual(ct.readme_questions(), set(ct.questions()))
