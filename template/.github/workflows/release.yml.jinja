@@ -7,9 +7,9 @@ on:
   push:
     tags: ["v*"]
   # Sent by argus-cortex's release workflow. The image installs argus-cortex
-  # from the pyproject range at build time, so rebuilding the newest release's
+  # from the pyproject range at build time, so rebuilding the newest published
   # image is how a new cortex reaches it. Only the image jobs run: PyPI and the
-  # GitHub Release for that tag already exist.
+  # GitHub Release for that tag are its own run's work.
   repository_dispatch:
     types: [cortex-released]
 
@@ -136,10 +136,17 @@ jobs:
 
   release-tag:
     # The tag the image jobs build: the pushed one, or on a cortex dispatch the
-    # newest final release. `final` says whether the tag is a final vX.Y.Z: only
-    # then does the image move `latest`, so neither v0.2.0-rc1 nor the PEP 440
-    # v0.2.0rc1 does, and a dispatch never rebuilds a pre-release.
+    # newest final release whose image is published. `final` says whether the tag
+    # is a final vX.Y.Z: only then does the image move `latest`, so neither
+    # v0.2.0-rc1 nor the PEP 440 v0.2.0rc1 does, and a dispatch never rebuilds a
+    # pre-release.
+    # A dispatch replaces an image and never publishes a tag's first one: that is
+    # the tag's own run, behind test-install. A tag whose release failed or is
+    # still running has no image, so the dispatch passes it by.
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read # a dispatch asks the registry which tags have an image
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       sha: ${{ steps.tag.outputs.sha }}
@@ -147,9 +154,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         if: github.event_name == 'repository_dispatch'
+      - uses: docker/login-action@v4
+        if: github.event_name == 'repository_dispatch'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - id: tag
         env:
           CORTEX_VERSION: ${{ github.event.client_payload.version }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/[[ image_name ]]
         run: |
           if [ "$GITHUB_EVENT_NAME" != repository_dispatch ]; then
             if echo "$GITHUB_REF_NAME" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'; then final=true; else final=false; fi
@@ -157,9 +171,19 @@ jobs:
             exit 0
           fi
           refs=$(git ls-remote --tags origin 'refs/tags/v*')
-          tag=$(echo "$refs" | sed -n 's|.*refs/tags/\(v[0-9]*\.[0-9]*\.[0-9]*\)\(\^{}\)\{0,1\}$|\1|p' | sort -uV | tail -n1)
+          repo=$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')
+          tag=""
+          # Newest first. The registry answers the same for a missing tag and a refused login,
+          # so each tag passed by is named in the run.
+          for t in $(echo "$refs" | sed -n 's|.*refs/tags/\(v[0-9]*\.[0-9]*\.[0-9]*\)\(\^{}\)\{0,1\}$|\1|p' | sort -urV); do
+            if docker manifest inspect "$repo:${t#v}" > /dev/null 2>&1; then
+              tag=$t
+              break
+            fi
+            echo "::notice::$t has no image at $repo:${t#v} (its release failed or is still running), so it is not rebuilt."
+          done
           if [ -z "$tag" ]; then
-            echo "::notice::No release tag yet, so no image to rebuild for cortex $CORTEX_VERSION."
+            echo "::notice::No published image yet, so nothing to rebuild for cortex $CORTEX_VERSION."
             exit 0
           fi
           # An annotated tag lists its commit on the peeled ^{} line.
@@ -171,7 +195,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: [release-tag, test-install]
     # On a cortex dispatch test-install is skipped (nothing was built for PyPI),
-    # so the job runs on the tag alone.
+    # so the job runs on the tag alone: release-tag chose one whose own run
+    # passed test-install and published.
     if: "!cancelled() && needs.release-tag.outputs.tag != '' && (needs.test-install.result == 'success' || github.event_name == 'repository_dispatch')"
 [% if gpu_variant %]    # The CPU image keeps its tags; the CUDA build (Dockerfile GPU=1) is the same
     # tags with "-gpu" (0.1.0-gpu, 0.1-gpu, latest-gpu). Neither variant cancels
@@ -262,7 +287,25 @@ jobs:
       - name: Push the checked image
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
-        run: |
+          TAG: ${{ needs.release-tag.outputs.tag }}
+          IMAGE: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
+[% if gpu_variant %]          SUFFIX: ${{ matrix.suffix }}
+[% endif %]        run: |
+          if [ "$GITHUB_EVENT_NAME" = repository_dispatch ]; then
+            # The build took minutes. A release newer than $TAG may have published since
+            # release-tag chose it, and pushing now would move `latest` and X.Y back onto the
+            # older build. Not a `concurrency` group: one keeps a single waiting job, so a
+            # third run would cancel a waiting release's image.
+            newer=$(git ls-remote --tags origin 'refs/tags/v*' \
+              | sed -n 's|.*refs/tags/\(v[0-9]*\.[0-9]*\.[0-9]*\)\(\^{}\)\{0,1\}$|\1|p' | sort -uV \
+              | awk -v t="$TAG" 'seen; $0 == t {seen = 1}')
+            for t in $newer; do
+              if docker manifest inspect "${IMAGE%:*}:${t#v}${SUFFIX:-}" > /dev/null 2>&1; then
+                echo "::notice::$t was published while $TAG was rebuilding, so $TAG is not pushed over it."
+                exit 0
+              fi
+            done
+          fi
           for tag in $TAGS; do
             docker push "$tag"
           done
