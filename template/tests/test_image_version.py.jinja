@@ -38,11 +38,11 @@ def _build_step() -> dict:
 def test_release_passes_the_tag_version_as_a_build_arg() -> None:
     build = _build_step()["with"]
     args = dict(line.split("=", 1) for line in str(build.get("build-args", "")).split("\n") if "=" in line)
-[% if gpu_variant %]    # The tag without the v (meta's version carries the -gpu suffix); on a cortex dispatch, the newest release's tag.
+[% if gpu_variant %]    # The tag without the v (meta's version carries the -gpu suffix); on a cortex dispatch, the newest published release's tag.
     assert args.get("VERSION", "").strip() == "${{ steps.ver.outputs.version }}", build.get("build-args")
     ver = next(s for s in _image_steps() if s.get("id") == "ver")
     assert ver["env"]["TAG"] == "${{ needs.release-tag.outputs.tag }}" and "${TAG#v}" in ver["run"]
-[% else %]    # metadata-action's version is the tag without the v; on a cortex dispatch the tag is the newest release's.
+[% else %]    # metadata-action's version is the tag without the v; on a cortex dispatch the tag is the newest published release's.
     assert args.get("VERSION", "").strip() == "${{ steps.meta.outputs.version }}", build.get("build-args")
 [% endif %]    meta = next(s for s in _image_steps() if s.get("id") == "meta")
     assert "value=${{ needs.release-tag.outputs.tag }}" in meta["with"]["tags"]
@@ -132,6 +132,107 @@ def test_the_release_tag_job_agrees_with_pep_440_on_final(tag: str) -> None:
     version = Version(tag.removeprefix("v"))
     final = version.pre is None and version.post is None and version.dev is None
     assert _job_calls_final(tag) is final, f"{tag} parses as {version}"
+
+
+_REFS = """\
+aaa1\trefs/tags/v1.0.0
+bbb1\trefs/tags/v1.1.0
+bbb2\trefs/tags/v1.1.0^{}
+ccc1\trefs/tags/v1.2.0
+ddd1\trefs/tags/v1.3.0-rc1
+"""
+
+
+def _images(*versions: str) -> set[str]:
+    return {f"ghcr.io/owner/img:{version}" for version in versions}
+
+
+def _on_dispatch(script: str, tmp_path: Path, published: set[str], event: str = "repository_dispatch", **env: str):
+    """Run a workflow step's *script* as the runner does, with a ``git`` that lists ``_REFS`` and a ``docker`` that
+    finds a manifest only for the *published* images. Returns what the step wrote to ``$GITHUB_OUTPUT`` and pushed."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    (bin_dir / "git").write_text('#!/bin/sh\ncat "$STUB_REFS"\n')
+    (bin_dir / "docker").write_text(
+        '#!/bin/sh\nif [ "$1" = push ]; then echo "$2" >> "$STUB_PUSHED"; exit 0; fi\n'
+        '[ "$1 $2" = "manifest inspect" ] && grep -qxF "$3" "$STUB_PUBLISHED"\n'
+    )
+    for stub in bin_dir.iterdir():
+        stub.chmod(0o755)
+    files = {name: tmp_path / name for name in ("refs", "published", "pushed", "output")}
+    files["refs"].write_text(_REFS)
+    files["published"].write_text("".join(f"{image}\n" for image in published))
+    files["pushed"].write_text("")
+    files["output"].write_text("")
+    subprocess.run(
+        ["bash", "-e", "-c", script],
+        env={
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
+            "GITHUB_EVENT_NAME": event,
+            "GITHUB_OUTPUT": str(files["output"]),
+            "STUB_REFS": str(files["refs"]),
+            "STUB_PUBLISHED": str(files["published"]),
+            "STUB_PUSHED": str(files["pushed"]),
+            **env,
+        },
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    outputs = dict(line.split("=", 1) for line in files["output"].read_text().splitlines())
+    return outputs, files["pushed"].read_text().split()
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    ("published", "rebuilt"),
+    [
+        # v1.2.0 is tagged, but its release failed or is still running: it has no image to replace.
+        (_images("1.0.0", "1.1.0"), {"tag": "v1.1.0", "sha": "bbb2", "final": "true"}),
+        (_images("1.0.0", "1.1.0", "1.2.0"), {"tag": "v1.2.0", "sha": "ccc1", "final": "true"}),
+        (_images("1.3.0-rc1"), {}),  # a pre-release is never rebuilt, and no final image exists
+        (_images(), {}),
+    ],
+)
+def test_a_cortex_dispatch_rebuilds_the_newest_published_final_release(
+    tmp_path: Path, published: set[str], rebuilt: dict[str, str]
+) -> None:
+    """The newest ``vX.Y.Z`` git tag got an image whether or not its release had passed: publish-image skips
+    test-install on a dispatch, so a tag whose install test failed, or was still running, was built and pushed."""
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text())
+    job = workflow["jobs"]["release-tag"]
+    [script] = [s["run"] for s in job["steps"] if s.get("id") == "tag"]
+    outputs, _ = _on_dispatch(script, tmp_path, published, IMAGE="ghcr.io/Owner/img", CORTEX_VERSION="9.9.9")
+    assert outputs == rebuilt
+    # The job asks the registry, so on a dispatch it logs in first, with read access to packages.
+    assert job["permissions"] == {"contents": "read", "packages": "read"}
+    login = next(i for i, s in enumerate(job["steps"]) if str(s.get("uses", "")).startswith("docker/login-action"))
+    assert job["steps"][login]["if"] == "github.event_name == 'repository_dispatch'"
+    assert login < next(i for i, s in enumerate(job["steps"]) if s.get("id") == "tag")
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    ("event", "published", "suffix", "pushes"),
+    [
+        ("repository_dispatch", _images(), "", True),
+        # v1.2.0 published while the rebuild of v1.1.0 ran: pushing would move `latest` back onto 1.1.0.
+        ("repository_dispatch", _images("1.2.0"), "", False),
+        ("repository_dispatch", _images("1.2.0-gpu"), "-gpu", False),
+        ("repository_dispatch", _images("1.0.0"), "", True),  # an older image holds nothing back
+        ("push", _images("1.2.0"), "", True),  # a tag's own run always pushes
+    ],
+)
+def test_a_dispatch_never_pushes_over_a_newer_published_release(
+    tmp_path: Path, event: str, published: set[str], suffix: str, pushes: bool
+) -> None:
+    """A dispatch resolved its tag before a build that takes minutes; a release that published meanwhile wins."""
+    [script] = [s["run"] for s in _image_steps() if "docker push" in str(s.get("run", ""))]
+    tags = [f"ghcr.io/owner/img:{tag}{suffix}" for tag in ("1.1.0", "1.1", "latest")]
+    _, pushed = _on_dispatch(
+        script, tmp_path, published, event, TAGS="\n".join(tags), TAG="v1.1.0", IMAGE=tags[0], SUFFIX=suffix
+    )
+    assert pushed == (tags if pushes else [])
 
 
 def test_release_checks_the_image_version_before_pushing() -> None:

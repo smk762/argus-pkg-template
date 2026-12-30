@@ -26,5 +26,6 @@ accepted ADR is never edited: a change of mind is a new ADR that supersedes it, 
 | [0009](0009-gpu-variant-builds-both-images-from-one-dockerfile.md) | `gpu_variant` builds a CPU and a `-gpu` image from one Dockerfile | accepted | 2026-11-21 |
 | [0010](0010-github-release-after-pypi-from-the-changelog.md) | Create the GitHub Release after PyPI, with notes from the CHANGELOG | accepted | 2026-10-26 |
 | [0011](0011-ship-docs-adr-as-a-checked-copy-of-cortexs-template.md) | Ship `docs/adr/` in every package, with the ADR template a checked copy of argus-cortex's | accepted | 2026-11-30 |
+| [0012](0012-a-cortex-dispatch-rebuilds-only-a-published-image.md) | A cortex dispatch rebuilds only an image that is already published | proposed | 2026-12-30 |
 
 `0000-template.md` is the template, not a decision.
