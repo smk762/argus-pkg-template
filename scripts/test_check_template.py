@@ -34,6 +34,13 @@ class Checks(unittest.TestCase):
                               "d": {"default": ["x", "y"]}, "e": {}, "f": {"type": "str"}})
         self.assertEqual(ct.unanswerable(qs), ["e", "f"])
 
+    def test_the_site_slug_drops_only_a_leading_argus(self):
+        expression = ct.questions()["site_slug"]["default"].removeprefix("[[").removesuffix("]]").strip()
+        for name, slug in (("argus-widget", "widget"), ("argus-foo-argus-bar", "foo-argus-bar"),
+                           ("my-argus-x", "my-argus-x"), ("widget", "widget")):
+            # Plain enough to be Python as well as Jinja, so no Jinja is needed here.
+            self.assertEqual(eval(expression, {"project_name": name}), slug)
+
     def test_stray_looks_inside_a_render_that_sits_under_a_git_or_venv_directory(self):
         with tempfile.TemporaryDirectory() as d:
             for ancestor in (".git", ".venv"):
