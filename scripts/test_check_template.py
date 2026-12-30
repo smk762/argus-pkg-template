@@ -103,6 +103,31 @@ class Checks(unittest.TestCase):
             self.assertEqual(len(ct.adr_template_drift(Path(d), cortex)), 1)
 
     @unittest.skipUnless(shutil.which("bash"), "needs bash")
+    def test_a_pep_440_pre_release_tag_gets_a_pre_release(self):
+        """The generated package's tests/test_image_version.py checks every spelling against `packaging`."""
+        [script] = [s["run"] for s in release_jobs()["github-release"]["steps"] if "gh release create" in s.get("run", "")]
+        decide = script[:script.index("if gh release view")] + 'echo "$prerelease"'
+        for tag, pre in (("v1.2.0", False), ("v1.2.0.post1", False), ("v1.2.0-rc1", True), ("v1.2.0rc1", True),
+                         ("v1.2.0a", True), ("v1.2.0.pre1", True), ("v1.2.0.dev1", True)):
+            out = subprocess.run(["bash", "--norc", "-e", "-c", decide], check=True, capture_output=True, text=True,
+                                 env={"GITHUB_REF_NAME": tag, "PATH": os.environ["PATH"]}).stdout.strip()
+            self.assertEqual(out, "--prerelease" if pre else "", tag)
+
+    def test_the_image_is_built_from_the_commit_its_revision_label_names(self):
+        steps = release_jobs()["publish-image"]["steps"]
+        [checkout] = [s for s in steps if s.get("uses", "").startswith("actions/checkout")]
+        [meta] = [s for s in steps if s.get("id") == "meta"]
+        self.assertEqual(checkout["with"]["ref"], "${{ needs.release-tag.outputs.sha }}")
+        self.assertIn(f"image.revision={checkout['with']['ref']}", meta["with"]["labels"])
+
+    def test_a_pep_440_pre_release_tag_gets_an_image_tag(self):
+        """metadata-action's type=semver skips v0.2.0rc1, so its image had no tag to check or push."""
+        jobs = release_jobs()
+        [meta] = [s for s in jobs["publish-image"]["steps"] if s.get("id") == "meta"]
+        self.assertIn("type=raw,value=${{ needs.release-tag.outputs.version }},priority=1000", meta["with"]["tags"])
+        self.assertIn("version", jobs["release-tag"]["outputs"])
+
+    @unittest.skipUnless(shutil.which("bash"), "needs bash")
     def test_a_cortex_dispatch_rebuilds_only_a_published_image_and_never_over_a_newer_one(self):
         """ADR-0012. The newest vX.Y.Z git tag was rebuilt and pushed as `latest` whether or not its release had
         passed or finished, and a slow rebuild could land on top of a release published meanwhile."""
@@ -151,31 +176,6 @@ class Checks(unittest.TestCase):
             self.assertIn(f"final={final}\n", run(choose, [], event="push", ref=ref)[0], ref)
         [meta] = [s for s in jobs["publish-image"]["steps"] if s.get("id") == "meta"]
         self.assertIn("latest=false", meta["with"]["flavor"].split())  # else type=semver adds `latest` by itself
-
-    @unittest.skipUnless(shutil.which("bash"), "needs bash")
-    def test_a_pep_440_pre_release_tag_gets_a_pre_release(self):
-        """The generated package's tests/test_image_version.py checks every spelling against `packaging`."""
-        [script] = [s["run"] for s in release_jobs()["github-release"]["steps"] if "gh release create" in s.get("run", "")]
-        decide = script[:script.index("if gh release view")] + 'echo "$prerelease"'
-        for tag, pre in (("v1.2.0", False), ("v1.2.0.post1", False), ("v1.2.0-rc1", True), ("v1.2.0rc1", True),
-                         ("v1.2.0a", True), ("v1.2.0.pre1", True), ("v1.2.0.dev1", True)):
-            out = subprocess.run(["bash", "--norc", "-e", "-c", decide], check=True, capture_output=True, text=True,
-                                 env={"GITHUB_REF_NAME": tag, "PATH": os.environ["PATH"]}).stdout.strip()
-            self.assertEqual(out, "--prerelease" if pre else "", tag)
-
-    def test_the_image_is_built_from_the_commit_its_revision_label_names(self):
-        steps = release_jobs()["publish-image"]["steps"]
-        [checkout] = [s for s in steps if s.get("uses", "").startswith("actions/checkout")]
-        [meta] = [s for s in steps if s.get("id") == "meta"]
-        self.assertEqual(checkout["with"]["ref"], "${{ needs.release-tag.outputs.sha }}")
-        self.assertIn(f"image.revision={checkout['with']['ref']}", meta["with"]["labels"])
-
-    def test_a_pep_440_pre_release_tag_gets_an_image_tag(self):
-        """metadata-action's type=semver skips v0.2.0rc1, so its image had no tag to check or push."""
-        jobs = release_jobs()
-        [meta] = [s for s in jobs["publish-image"]["steps"] if s.get("id") == "meta"]
-        self.assertIn("type=raw,value=${{ needs.release-tag.outputs.version }},priority=1000", meta["with"]["tags"])
-        self.assertIn("version", jobs["release-tag"]["outputs"])
 
     def test_this_template_passes(self):
         self.assertEqual(ct.unanswerable(ct.questions()), [])
