@@ -130,7 +130,8 @@ class Checks(unittest.TestCase):
                        "TAGS": "\n".join(tags), "TAG": "v1.1.0"}
                 if script is push:
                     env["IMAGE"] = tags[0]
-                subprocess.run(["bash", "-e", "-c", script], env=env, check=True, capture_output=True)
+                # --norc as on a runner: with a socket for stdin bash reads ~/.bashrc, whose PATH finds the real tools.
+                subprocess.run(["bash", "--norc", "-e", "-c", script], env=env, check=True, capture_output=True)
                 return (Path(d) / "output").read_text(), (Path(d) / "pushed").read_text().split()
 
         # v1.2.0 is tagged, but its release failed or is still running: it has no image to replace.

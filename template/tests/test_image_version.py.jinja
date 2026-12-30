@@ -81,7 +81,7 @@ def _final_check() -> str:
 
 def _job_calls_final(tag: str) -> bool:
     out = subprocess.run(
-        ["bash", "-c", f"{_final_check()}; echo $final"],
+        ["bash", "--norc", "-c", f"{_final_check()}; echo $final"],
         env={"GITHUB_REF_NAME": tag, "PATH": os.environ.get("PATH", "/usr/bin:/bin")},
         capture_output=True,
         text=True,
@@ -165,7 +165,7 @@ def _on_dispatch(script: str, tmp_path: Path, published: set[str], event: str = 
     files["pushed"].write_text("")
     files["output"].write_text("")
     subprocess.run(
-        ["bash", "-e", "-c", script],
+        ["bash", "--norc", "-e", "-c", script],  # as a runner does; ~/.bashrc could put the real git and docker first
         env={
             "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
             "GITHUB_EVENT_NAME": event,
