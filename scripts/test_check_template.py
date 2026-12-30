@@ -76,6 +76,20 @@ class Checks(unittest.TestCase):
                 "<!-- argus-suite -->\nx/argus-cortex/blob/dev/SUITE.md\nx/argus-cortex/blob/main/SUITE.md\n")
             self.assertEqual(ct.seed(Path(d)), ["the rendered CLAUDE.md links the suite map on main"])
 
+    def test_the_generated_dockerignore_check_reads_patterns_as_docker_does(self):
+        """Runs the generated package's `_ignored`, whose `*` used to cross `/`."""
+        import fnmatch
+
+        source = (ct.ROOT / "template" / "tests" / "test_image_version.py.jinja").read_text()
+        source = re.sub(r"\[%.*?%\]", "", source)
+        functions = re.findall(r"^def (?:_matches|_ignored)\(.*?(?=^(?:def|@)|\Z)", source, re.MULTILINE | re.DOTALL)
+        scope: dict = {"fnmatch": fnmatch}
+        exec("\n".join(functions), scope)
+        for path, pattern, dropped in (("README.md", "*.md", True), ("docs/x.md", "*.md", False),
+                                       ("docs/x.md", "docs*", True), ("a/b/x.pyc", "**/*.pyc", True),
+                                       ("src/build/x.py", "build", False)):
+            self.assertIs(scope["_ignored"](path, [pattern]), dropped, (path, pattern))
+
     def test_a_render_keeps_the_hypothesis_dependency_and_profiles(self):
         conftest = ('settings.register_profile("ci", derandomize=True)\nsettings.register_profile("dev")\n'
                     'settings.register_profile("deep")\nsettings.load_profile(os.environ.get("HYPOTHESIS_PROFILE"))\n')
