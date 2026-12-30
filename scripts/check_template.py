@@ -108,8 +108,8 @@ def stray(rendered: Path, names: set[str] | None = None) -> list[str]:
 def seed(rendered: Path) -> list[str]:
     try:
         text = (rendered / "CLAUDE.md").read_text(encoding="utf-8")
-    except OSError:
-        return ["the render has no CLAUDE.md"]
+    except (OSError, UnicodeDecodeError):
+        return ["the render has no readable CLAUDE.md"]
     out = []
     if "<!-- argus-suite" not in text:
         out.append("the rendered CLAUDE.md lacks the argus-suite block")
@@ -124,7 +124,7 @@ def property_tests(rendered: Path) -> list[str]:
     out = []
     try:
         project = tomllib.loads((rendered / "pyproject.toml").read_text(encoding="utf-8")).get("project", {})
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
         project = None
         out.append("the render has no readable pyproject.toml")
     if project is not None:
@@ -133,8 +133,8 @@ def property_tests(rendered: Path) -> list[str]:
             out.append("the rendered pyproject.toml has no `hypothesis` in its `dev` extra")
     try:
         conftest = (rendered / "tests" / "conftest.py").read_text(encoding="utf-8")
-    except OSError:
-        return out + ["the render has no tests/conftest.py"]
+    except (OSError, UnicodeDecodeError):
+        return out + ["the render has no readable tests/conftest.py"]
     for profile in ("ci", "dev", "deep"):
         if not re.search(rf"""register_profile\(\s*["']{profile}["']""", conftest):
             out.append(f"the rendered tests/conftest.py doesn't register the `{profile}` Hypothesis profile")
@@ -146,8 +146,8 @@ def property_tests(rendered: Path) -> list[str]:
 def adr_template_drift(rendered: Path, cortex: str) -> list[str]:
     try:
         ours = (rendered / "docs" / "adr" / "0000-template.md").read_text(encoding="utf-8")
-    except OSError:
-        return ["the render has no docs/adr/0000-template.md"]
+    except (OSError, UnicodeDecodeError):
+        return ["the render has no readable docs/adr/0000-template.md"]
     if " ".join(ours.split()) != " ".join(cortex.split()):
         return [("docs/adr/0000-template.md has drifted from argus-cortex's: copy it into "
                  "template/docs/adr/0000-template.md.jinja, keeping `deciders` and the link's owner templated")]

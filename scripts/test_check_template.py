@@ -92,7 +92,7 @@ class Checks(unittest.TestCase):
                   "argus-cortex/blob/dev/docs/adr/0001-record-architecture-decisions.md) for\nthe rules.\n")
         ours = cortex.replace("for\nthe rules.", "for the\nrules.")
         with tempfile.TemporaryDirectory() as d:
-            self.assertIn("no docs/adr/0000-template.md", ct.adr_template_drift(Path(d), cortex)[0])
+            self.assertIn("no readable docs/adr/0000-template.md", ct.adr_template_drift(Path(d), cortex)[0])
             adr = Path(d) / "docs" / "adr"
             adr.mkdir(parents=True)
             (adr / "0000-template.md").write_text(ours)
@@ -160,6 +160,16 @@ class Checks(unittest.TestCase):
             out = main(Path(d))[1]
             self.assertIn("latin.md is not UTF-8, so it was not checked", out)
             self.assertNotIn("module.pyc", out)
+
+    def test_a_file_that_is_not_utf_8_is_a_problem_not_a_crash(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("CLAUDE.md", "pyproject.toml", "tests/conftest.py", "docs/adr/0000-template.md"):
+                (Path(d) / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path(d) / name).write_bytes(b"# caf\xe9\n")
+            self.assertEqual(ct.seed(Path(d)), ["the render has no readable CLAUDE.md"])
+            self.assertEqual(ct.property_tests(Path(d)), ["the render has no readable pyproject.toml",
+                                                          "the render has no readable tests/conftest.py"])
+            self.assertEqual(ct.adr_template_drift(Path(d), "x"), ["the render has no readable docs/adr/0000-template.md"])
 
     def test_this_template_passes(self):
         self.assertEqual(ct.unanswerable(ct.questions()), [])
