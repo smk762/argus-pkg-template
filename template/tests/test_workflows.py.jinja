@@ -77,6 +77,15 @@ def test_a_tag_gets_a_github_release_after_pypi() -> None:
     assert run.index("gh release upload") < run.index('gh release edit "$tag" --draft=false')
 
 
+def test_a_testpypi_failure_withholds_neither_pypi_nor_the_release() -> None:
+    """A job with no status check of its own is skipped when any ancestor failed, not only a job it ``needs``."""
+    jobs = _release_jobs()
+    assert jobs["publish-pypi"]["needs"] == ["test-install", "publish-testpypi"]
+    assert jobs["publish-pypi"]["if"] == "!cancelled() && needs.test-install.result == 'success'"
+    # github-release needs only publish-pypi, but publish-testpypi is its ancestor through it.
+    assert jobs["github-release"]["if"] == "!cancelled() && needs.publish-pypi.result == 'success'"
+
+
 def _release_notes(changelog: str, version: str) -> str:
     """The workflow's awk extraction of one version's section, run on *changelog*."""
     import subprocess

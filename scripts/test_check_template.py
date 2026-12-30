@@ -1,10 +1,20 @@
 """Unit tests for the template checks (stdlib unittest). Run from the repo root:
 ``python -m unittest scripts/test_check_template.py``."""
+import re
 import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 from scripts import check_template as ct
+
+
+def release_jobs() -> dict:
+    """The jobs of the template's release workflow, read without a render: its Jinja tags are dropped, which keeps
+    both arms of an ``[% if %]``. Good for what no tag touches, such as a job's ``needs`` and ``if``."""
+    text = (ct.ROOT / "template" / ".github" / "workflows" / "release.yml.jinja").read_text()
+    return yaml.safe_load(re.sub(r"\[\[.*?\]\]", "0", re.sub(r"\[%.*?%\]", "", text)))["jobs"]
 
 
 class Checks(unittest.TestCase):
@@ -92,6 +102,16 @@ class Checks(unittest.TestCase):
     def test_this_template_passes(self):
         self.assertEqual(ct.unanswerable(ct.questions()), [])
         self.assertEqual(ct.readme_questions(), set(ct.questions()))
+
+    def test_a_testpypi_failure_withholds_neither_pypi_nor_the_release(self):
+        """ADR-0003. A job with no status check of its own is skipped when any ancestor failed, so github-release,
+        which needs only publish-pypi, was skipped by a failed publish-testpypi."""
+        jobs = release_jobs()
+        self.assertEqual(jobs["publish-pypi"]["needs"], ["test-install", "publish-testpypi"])
+        self.assertEqual(jobs["publish-pypi"]["if"], "!cancelled() && needs.test-install.result == 'success'")
+        self.assertEqual(jobs["github-release"]["needs"], "publish-pypi")
+        self.assertEqual(jobs["github-release"]["if"], "!cancelled() && needs.publish-pypi.result == 'success'")
+
 
 
 if __name__ == "__main__":
