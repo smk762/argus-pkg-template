@@ -152,6 +152,12 @@ class Checks(unittest.TestCase):
         holders = {name for name, job in release_jobs().items() if "id-token" in job.get("permissions", {})}
         self.assertEqual(holders, {"publish-testpypi", "publish-pypi"})
 
+    def test_every_action_in_the_template_is_pinned_to_a_commit(self):
+        """argus-ci's `actions-pinned` check fails a package on a tag or a branch such as `release/v1`."""
+        for workflow in sorted(RELEASE.parent.glob("*.jinja")):
+            for uses in re.findall(r"uses: (.+)", workflow.read_text()):
+                self.assertRegex(uses, r"@[0-9a-f]{40} # v\d+\.\d+\.\d+$", workflow.name)
+
     def test_this_template_passes(self):
         self.assertEqual(ct.unanswerable(ct.questions()), [])
         self.assertEqual(ct.readme_questions(), set(ct.questions()))
