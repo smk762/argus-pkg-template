@@ -1,10 +1,23 @@
 """Unit tests for the template checks (stdlib unittest). Run from the repo root:
 ``python -m unittest scripts/test_check_template.py``."""
+import os
+import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 from scripts import check_template as ct
+
+
+def release_jobs() -> dict:
+    """The jobs of the template's release workflow, read without a render: its Jinja tags are dropped, which keeps
+    both arms of an ``[% if %]``. Good for what no tag touches, such as a job's ``needs`` and ``if``."""
+    text = (ct.ROOT / "template" / ".github" / "workflows" / "release.yml.jinja").read_text()
+    return yaml.safe_load(re.sub(r"\[\[.*?\]\]", "0", re.sub(r"\[%.*?%\]", "", text)))["jobs"]
 
 
 class Checks(unittest.TestCase):
@@ -88,6 +101,47 @@ class Checks(unittest.TestCase):
             (adr / "0000-template.md").write_text(
                 "---\ndeciders: [smk762]\n---\n\nAdd a row. See [ADR-0001](0001-record-architecture-decisions.md) for the rules.\n")
             self.assertEqual(len(ct.adr_template_drift(Path(d), cortex)), 1)
+
+    @unittest.skipUnless(shutil.which("bash"), "needs bash")
+    def test_a_cortex_dispatch_rebuilds_only_a_published_image_and_never_over_a_newer_one(self):
+        """ADR-0012. The newest vX.Y.Z git tag was rebuilt and pushed as `latest` whether or not its release had
+        passed or finished, and a slow rebuild could land on top of a release published meanwhile."""
+        refs = "a1\trefs/tags/v1.0.0\nb1\trefs/tags/v1.1.0\nb2\trefs/tags/v1.1.0^{}\nc1\trefs/tags/v1.2.0\n"
+        jobs = release_jobs()
+        [choose] = [s["run"] for s in jobs["release-tag"]["steps"] if s.get("id") == "tag"]
+        [push] = [s["run"] for s in jobs["publish-image"]["steps"] if "docker push" in str(s.get("run", ""))]
+        tags = ["ghcr.io/o/img:1.1.0", "ghcr.io/o/img:1.1", "ghcr.io/o/img:latest"]
+
+        def run(script: str, published: list[str], event: str = "repository_dispatch") -> tuple[str, list[str]]:
+            """*script* as the runner runs it, with a `git` that lists *refs* and a `docker` that finds a manifest
+            only for *published*. Returns what it wrote to $GITHUB_OUTPUT and the tags it pushed."""
+            with tempfile.TemporaryDirectory() as d:
+                (Path(d) / "git").write_text(f"#!/bin/sh\nprintf '{refs}'\n")
+                (Path(d) / "docker").write_text(
+                    f'#!/bin/sh\nif [ "$1" = push ]; then echo "$2" >> {d}/pushed; exit 0; fi\n'
+                    f'[ "$1 $2" = "manifest inspect" ] && grep -qxF "$3" {d}/published\n')
+                for name in ("git", "docker"):
+                    (Path(d) / name).chmod(0o755)
+                (Path(d) / "published").write_text("".join(f"ghcr.io/o/img:{v}\n" for v in published))
+                for name in ("pushed", "output"):
+                    (Path(d) / name).write_text("")
+                env = {"PATH": f"{d}{os.pathsep}{os.environ['PATH']}", "GITHUB_EVENT_NAME": event,
+                       "GITHUB_OUTPUT": f"{d}/output", "IMAGE": "ghcr.io/O/img", "CORTEX_VERSION": "9",
+                       "TAGS": "\n".join(tags), "TAG": "v1.1.0"}
+                if script is push:
+                    env["IMAGE"] = tags[0]
+                subprocess.run(["bash", "-e", "-c", script], env=env, check=True, capture_output=True)
+                return (Path(d) / "output").read_text(), (Path(d) / "pushed").read_text().split()
+
+        # v1.2.0 is tagged, but its release failed or is still running: it has no image to replace.
+        self.assertEqual(run(choose, ["1.0.0", "1.1.0"])[0], "tag=v1.1.0\nsha=b2\nfinal=true\n")
+        self.assertEqual(run(choose, ["1.0.0", "1.1.0", "1.2.0"])[0], "tag=v1.2.0\nsha=c1\nfinal=true\n")
+        self.assertEqual(run(choose, [])[0], "")
+        self.assertEqual(jobs["release-tag"]["permissions"], {"contents": "read", "packages": "read"})
+        # v1.2.0 published while the rebuild of v1.1.0 ran: pushing would move `latest` back onto 1.1.0.
+        self.assertEqual(run(push, ["1.0.0", "1.1.0"])[1], tags)
+        self.assertEqual(run(push, ["1.0.0", "1.1.0", "1.2.0"])[1], [])
+        self.assertEqual(run(push, ["1.2.0"], event="push")[1], tags)  # a tag's own run always pushes
 
     def test_this_template_passes(self):
         self.assertEqual(ct.unanswerable(ct.questions()), [])
