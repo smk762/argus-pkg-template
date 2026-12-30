@@ -22,9 +22,11 @@ Usage: check_template.py [--rendered DIR ...] [--cortex-adr-template FILE]   (ne
 from __future__ import annotations
 
 import argparse
+import ast
 import re
 import sys
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 
 import yaml
@@ -120,6 +122,25 @@ def seed(rendered: Path) -> list[str]:
     return out
 
 
+def _run_on_import(node: ast.AST) -> Iterator[ast.AST]:
+    """The nodes under *node* that importing the module runs: a function's body is not among them."""
+    for child in ast.iter_child_nodes(node):
+        if not isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+            yield child
+            yield from _run_on_import(child)
+
+
+def _settings_calls(tree: ast.Module, method: str) -> list[ast.Call]:
+    """The calls to Hypothesis's ``settings.<method>(...)``, with at least one argument, that an import runs."""
+    return [n for n in _run_on_import(tree) if isinstance(n, ast.Call) and n.args
+            and ast.unparse(n.func) in (f"settings.{method}", f"hypothesis.settings.{method}")]
+
+
+def _reads_env(node: ast.AST, name: str) -> bool:
+    reads = (f"os.environ.get('{name}'", f"os.getenv('{name}'", f"os.environ['{name}'")
+    return any(ast.unparse(n).startswith(reads) for n in ast.walk(node) if isinstance(n, ast.Call | ast.Subscript))
+
+
 def property_tests(rendered: Path) -> list[str]:
     out = []
     try:
@@ -135,10 +156,15 @@ def property_tests(rendered: Path) -> list[str]:
         conftest = (rendered / "tests" / "conftest.py").read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return out + ["the render has no readable tests/conftest.py"]
+    try:
+        tree = ast.parse(conftest)
+    except (SyntaxError, ValueError):
+        return out + ["the rendered tests/conftest.py is not valid Python"]
+    registered = {c.args[0].value for c in _settings_calls(tree, "register_profile") if isinstance(c.args[0], ast.Constant)}
     for profile in ("ci", "dev", "deep"):
-        if not re.search(rf"""register_profile\(\s*["']{profile}["']""", conftest):
+        if profile not in registered:
             out.append(f"the rendered tests/conftest.py doesn't register the `{profile}` Hypothesis profile")
-    if "load_profile(" not in conftest or "HYPOTHESIS_PROFILE" not in conftest:
+    if not any(_reads_env(c.args[0], "HYPOTHESIS_PROFILE") for c in _settings_calls(tree, "load_profile")):
         out.append("the rendered tests/conftest.py doesn't load a Hypothesis profile from HYPOTHESIS_PROFILE")
     return out
 

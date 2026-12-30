@@ -171,6 +171,25 @@ class Checks(unittest.TestCase):
                                                           "the render has no readable tests/conftest.py"])
             self.assertEqual(ct.adr_template_drift(Path(d), "x"), ["the render has no readable docs/adr/0000-template.md"])
 
+    def test_a_hypothesis_profile_counts_only_when_the_conftest_runs_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "tests").mkdir()
+            (Path(d) / "pyproject.toml").write_text('[project.optional-dependencies]\ndev = ["hypothesis>=6.100"]\n')
+
+            def problems(conftest: str) -> int:
+                (Path(d) / "tests" / "conftest.py").write_text(conftest)
+                return len(ct.property_tests(Path(d)))
+
+            real = "".join(f'settings.register_profile("{p}", deadline=None)\n' for p in ("ci", "dev", "deep"))
+            real += 'settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE") or "dev")\n'
+            self.assertEqual(problems(real), 0)
+            self.assertEqual(problems(real.replace('os.environ.get("HYPOTHESIS_PROFILE")', 'os.environ["HYPOTHESIS_PROFILE"]')), 0)
+            self.assertEqual(problems("".join(f"# {line}\n" for line in real.splitlines())), 4)  # comments
+            self.assertEqual(problems("def unused():\n" + "".join(f"    {line}\n" for line in real.splitlines())), 4)
+            # The variable is named, but the profile loaded doesn't come from it.
+            self.assertEqual(problems(real.replace('os.environ.get("HYPOTHESIS_PROFILE") or ', "") + "# HYPOTHESIS_PROFILE\n"), 1)
+            self.assertEqual(problems("def broken(:\n"), 1)
+
     def test_this_template_passes(self):
         self.assertEqual(ct.unanswerable(ct.questions()), [])
         self.assertEqual(ct.readme_questions(), set(ct.questions()))
