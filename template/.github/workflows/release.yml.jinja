@@ -150,6 +150,7 @@ jobs:
       packages: read # a dispatch asks the registry which tags have an image
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }} # the tag without its v
       sha: ${{ steps.tag.outputs.sha }}
       final: ${{ steps.tag.outputs.final }}
     steps:
@@ -168,7 +169,7 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" != repository_dispatch ]; then
             if echo "$GITHUB_REF_NAME" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'; then final=true; else final=false; fi
-            { echo "tag=$GITHUB_REF_NAME"; echo "sha=$GITHUB_SHA"; echo "final=$final"; } >> "$GITHUB_OUTPUT"
+            { echo "tag=$GITHUB_REF_NAME"; echo "version=${GITHUB_REF_NAME#v}"; echo "sha=$GITHUB_SHA"; echo "final=$final"; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           refs=$(git ls-remote --tags origin 'refs/tags/v*')
@@ -190,7 +191,7 @@ jobs:
           # An annotated tag lists its commit on the peeled ^{} line.
           sha=$(echo "$refs" | awk -v t="refs/tags/$tag" '$2 == t {l = $1} $2 == t "^{}" {p = $1} END {print p ? p : l}')
           echo "Rebuilding $tag ($sha) for cortex $CORTEX_VERSION."
-          { echo "tag=$tag"; echo "sha=$sha"; echo "final=true"; } >> "$GITHUB_OUTPUT"
+          { echo "tag=$tag"; echo "version=${tag#v}"; echo "sha=$sha"; echo "final=true"; } >> "$GITHUB_OUTPUT"
 
   publish-image:
     runs-on: ubuntu-latest
@@ -232,7 +233,9 @@ jobs:
             suffix=${{ matrix.suffix }},onlatest=true
 [% endif %]          labels: org.opencontainers.image.revision=${{ needs.release-tag.outputs.sha }}
           tags: |
-            type=semver,pattern={{version}},value=${{ needs.release-tag.outputs.tag }}
+            # Raw: type=semver drops a PEP 440 spelling such as v0.2.0rc1, which left that release
+            # with no tag at all. The top priority makes it meta's version too.
+            type=raw,value=${{ needs.release-tag.outputs.version }},priority=1000
             type=semver,pattern={{major}}.{{minor}},value=${{ needs.release-tag.outputs.tag }}
             # Only a final release moves `latest`. The trigger is `v*`, so without
             # this guard a `v0.2.0-rc1` or `v0.2.0rc1` tag would repoint every

@@ -45,7 +45,10 @@ def test_release_passes_the_tag_version_as_a_build_arg() -> None:
 [% else %]    # metadata-action's version is the tag without the v; on a cortex dispatch the tag is the newest published release's.
     assert args.get("VERSION", "").strip() == "${{ steps.meta.outputs.version }}", build.get("build-args")
 [% endif %]    meta = next(s for s in _image_steps() if s.get("id") == "meta")
-    assert "value=${{ needs.release-tag.outputs.tag }}" in meta["with"]["tags"]
+    # A raw value, first by priority. metadata-action's type=semver skips v0.2.0rc1, a valid PEP 440 tag, and that
+    # release then had no image tag at all.
+    entries = [line.strip() for line in meta["with"]["tags"].splitlines()]
+    assert "type=raw,value=${{ needs.release-tag.outputs.version }},priority=1000" in entries, entries
 
 
 def test_the_image_is_built_from_the_commit_its_revision_label_names() -> None:
@@ -196,8 +199,8 @@ def _on_dispatch(script: str, tmp_path: Path, published: set[str], event: str = 
     ("published", "rebuilt"),
     [
         # v1.2.0 is tagged, but its release failed or is still running: it has no image to replace.
-        (_images("1.0.0", "1.1.0"), {"tag": "v1.1.0", "sha": "bbb2", "final": "true"}),
-        (_images("1.0.0", "1.1.0", "1.2.0"), {"tag": "v1.2.0", "sha": "ccc1", "final": "true"}),
+        (_images("1.0.0", "1.1.0"), {"tag": "v1.1.0", "version": "1.1.0", "sha": "bbb2", "final": "true"}),
+        (_images("1.0.0", "1.1.0", "1.2.0"), {"tag": "v1.2.0", "version": "1.2.0", "sha": "ccc1", "final": "true"}),
         (_images("1.3.0-rc1"), {}),  # a pre-release is never rebuilt, and no final image exists
         (_images(), {}),
     ],

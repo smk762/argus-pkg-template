@@ -135,8 +135,8 @@ class Checks(unittest.TestCase):
                 return (Path(d) / "output").read_text(), (Path(d) / "pushed").read_text().split()
 
         # v1.2.0 is tagged, but its release failed or is still running: it has no image to replace.
-        self.assertEqual(run(choose, ["1.0.0", "1.1.0"])[0], "tag=v1.1.0\nsha=b2\nfinal=true\n")
-        self.assertEqual(run(choose, ["1.0.0", "1.1.0", "1.2.0"])[0], "tag=v1.2.0\nsha=c1\nfinal=true\n")
+        self.assertEqual(run(choose, ["1.0.0", "1.1.0"])[0], "tag=v1.1.0\nversion=1.1.0\nsha=b2\nfinal=true\n")
+        self.assertEqual(run(choose, ["1.0.0", "1.1.0", "1.2.0"])[0], "tag=v1.2.0\nversion=1.2.0\nsha=c1\nfinal=true\n")
         self.assertEqual(run(choose, [])[0], "")
         self.assertEqual(jobs["release-tag"]["permissions"], {"contents": "read", "packages": "read"})
         # v1.2.0 published while the rebuild of v1.1.0 ran: pushing would move `latest` back onto 1.1.0.
@@ -161,6 +161,13 @@ class Checks(unittest.TestCase):
         [meta] = [s for s in steps if s.get("id") == "meta"]
         self.assertEqual(checkout["with"]["ref"], "${{ needs.release-tag.outputs.sha }}")
         self.assertIn(f"image.revision={checkout['with']['ref']}", meta["with"]["labels"])
+
+    def test_a_pep_440_pre_release_tag_gets_an_image_tag(self):
+        """metadata-action's type=semver skips v0.2.0rc1, so its image had no tag to check or push."""
+        jobs = release_jobs()
+        [meta] = [s for s in jobs["publish-image"]["steps"] if s.get("id") == "meta"]
+        self.assertIn("type=raw,value=${{ needs.release-tag.outputs.version }},priority=1000", meta["with"]["tags"])
+        self.assertIn("version", jobs["release-tag"]["outputs"])
 
     def test_this_template_passes(self):
         self.assertEqual(ct.unanswerable(ct.questions()), [])
