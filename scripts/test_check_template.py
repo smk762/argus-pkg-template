@@ -147,6 +147,16 @@ class Checks(unittest.TestCase):
         self.assertEqual(ct.unanswerable(ct.questions()), [])
         self.assertEqual(ct.readme_questions(), set(ct.questions()))
 
+    def test_a_testpypi_failure_withholds_neither_pypi_nor_the_release(self):
+        """ADR-0003. A job with no status check of its own is skipped when any ancestor failed, so github-release,
+        which needs only publish-pypi, was skipped by a failed publish-testpypi."""
+        jobs = release_jobs()
+        self.assertEqual(jobs["publish-pypi"]["needs"], ["test-install", "publish-testpypi"])
+        self.assertEqual(jobs["publish-pypi"]["if"], "!cancelled() && needs.test-install.result == 'success'")
+        self.assertEqual(jobs["github-release"]["needs"], "publish-pypi")
+        self.assertEqual(jobs["github-release"]["if"], "!cancelled() && needs.publish-pypi.result == 'success'")
+
+
 
 if __name__ == "__main__":
     unittest.main()
