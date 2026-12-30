@@ -12,7 +12,6 @@ import yaml
 
 from scripts import check_template as ct
 
-
 RELEASE = ct.ROOT / "template" / ".github" / "workflows" / "release.yml.jinja"
 
 
@@ -88,6 +87,18 @@ class Checks(unittest.TestCase):
             (Path(d) / "tests" / "conftest.py").write_text(conftest.replace('"deep"', '"long"').replace("load_", "get_"))
             self.assertEqual(len(ct.property_tests(Path(d))), 3)
 
+    def test_only_the_pypi_jobs_can_mint_an_oidc_token(self):
+        text = RELEASE.read_text()
+        self.assertNotIn("id-token", text[:text.index("\njobs:")])  # nothing at workflow level
+        holders = {name for name, job in release_jobs().items() if "id-token" in job.get("permissions", {})}
+        self.assertEqual(holders, {"publish-testpypi", "publish-pypi"})
+
+    def test_every_action_in_the_template_is_pinned_to_a_commit(self):
+        """argus-ci's `actions-pinned` check fails a package on a tag or a branch such as `release/v1`."""
+        for workflow in sorted(RELEASE.parent.glob("*.jinja")):
+            for uses in re.findall(r"uses: (.+)", workflow.read_text()):
+                self.assertRegex(uses, r"@[0-9a-f]{40} # v\d+\.\d+\.\d+$", workflow.name)
+
     def test_the_adr_template_may_differ_from_cortex_only_in_wrapping(self):
         cortex = ("---\ndeciders: [smk762]\n---\n\nAdd a row. See the suite's\n[ADR-0001](https://github.com/smk762/"
                   "argus-cortex/blob/dev/docs/adr/0001-record-architecture-decisions.md) for\nthe rules.\n")
@@ -145,18 +156,6 @@ class Checks(unittest.TestCase):
         self.assertEqual(run(push, ["1.0.0", "1.1.0"])[1], tags)
         self.assertEqual(run(push, ["1.0.0", "1.1.0", "1.2.0"])[1], [])
         self.assertEqual(run(push, ["1.2.0"], event="push")[1], tags)  # a tag's own run always pushes
-
-    def test_only_the_pypi_jobs_can_mint_an_oidc_token(self):
-        text = RELEASE.read_text()
-        self.assertNotIn("id-token", text[:text.index("\njobs:")])  # nothing at workflow level
-        holders = {name for name, job in release_jobs().items() if "id-token" in job.get("permissions", {})}
-        self.assertEqual(holders, {"publish-testpypi", "publish-pypi"})
-
-    def test_every_action_in_the_template_is_pinned_to_a_commit(self):
-        """argus-ci's `actions-pinned` check fails a package on a tag or a branch such as `release/v1`."""
-        for workflow in sorted(RELEASE.parent.glob("*.jinja")):
-            for uses in re.findall(r"uses: (.+)", workflow.read_text()):
-                self.assertRegex(uses, r"@[0-9a-f]{40} # v\d+\.\d+\.\d+$", workflow.name)
 
     def test_this_template_passes(self):
         self.assertEqual(ct.unanswerable(ct.questions()), [])
