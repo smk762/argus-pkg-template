@@ -155,6 +155,13 @@ class Checks(unittest.TestCase):
                                  env={"GITHUB_REF_NAME": tag, "PATH": os.environ["PATH"]}).stdout.strip()
             self.assertEqual(out, "--prerelease" if pre else "", tag)
 
+    def test_the_image_is_built_from_the_commit_its_revision_label_names(self):
+        steps = release_jobs()["publish-image"]["steps"]
+        [checkout] = [s for s in steps if s.get("uses", "").startswith("actions/checkout")]
+        [meta] = [s for s in steps if s.get("id") == "meta"]
+        self.assertEqual(checkout["with"]["ref"], "${{ needs.release-tag.outputs.sha }}")
+        self.assertIn(f"image.revision={checkout['with']['ref']}", meta["with"]["labels"])
+
     def test_this_template_passes(self):
         self.assertEqual(ct.unanswerable(ct.questions()), [])
         self.assertEqual(ct.readme_questions(), set(ct.questions()))

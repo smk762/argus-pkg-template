@@ -48,6 +48,14 @@ def test_release_passes_the_tag_version_as_a_build_arg() -> None:
     assert "value=${{ needs.release-tag.outputs.tag }}" in meta["with"]["tags"]
 
 
+def test_the_image_is_built_from_the_commit_its_revision_label_names() -> None:
+    """A tag can be moved between release-tag and the checkout; the commit release-tag read cannot."""
+    [checkout] = [s for s in _image_steps() if str(s.get("uses", "")).startswith("actions/checkout")]
+    meta = next(s for s in _image_steps() if s.get("id") == "meta")
+    assert checkout["with"]["ref"] == "${{ needs.release-tag.outputs.sha }}"
+    assert f"org.opencontainers.image.revision={checkout['with']['ref']}" in meta["with"]["labels"]
+
+
 def test_dockerfile_builds_the_wheel_with_the_version_arg() -> None:
     text = re.sub(r"\\\n", " ", DOCKERFILE.read_text())
     lines = text.splitlines()
