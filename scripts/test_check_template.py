@@ -112,7 +112,8 @@ class Checks(unittest.TestCase):
         [push] = [s["run"] for s in jobs["publish-image"]["steps"] if "docker push" in str(s.get("run", ""))]
         tags = ["ghcr.io/o/img:1.1.0", "ghcr.io/o/img:1.1", "ghcr.io/o/img:latest"]
 
-        def run(script: str, published: list[str], event: str = "repository_dispatch") -> tuple[str, list[str]]:
+        def run(script: str, published: list[str], event: str = "repository_dispatch",
+                ref: str = "") -> tuple[str, list[str]]:
             """*script* as the runner runs it, with a `git` that lists *refs* and a `docker` that finds a manifest
             only for *published*. Returns what it wrote to $GITHUB_OUTPUT and the tags it pushed."""
             with tempfile.TemporaryDirectory() as d:
@@ -128,6 +129,8 @@ class Checks(unittest.TestCase):
                 env = {"PATH": f"{d}{os.pathsep}{os.environ['PATH']}", "GITHUB_EVENT_NAME": event,
                        "GITHUB_OUTPUT": f"{d}/output", "IMAGE": "ghcr.io/O/img", "CORTEX_VERSION": "9",
                        "TAGS": "\n".join(tags), "TAG": "v1.1.0"}
+                if event == "push":
+                    env |= {"GITHUB_REF_NAME": ref, "GITHUB_SHA": "abc"}
                 if script is push:
                     env["IMAGE"] = tags[0]
                 # --norc as on a runner: with a socket for stdin bash reads ~/.bashrc, whose PATH finds the real tools.
@@ -143,6 +146,11 @@ class Checks(unittest.TestCase):
         self.assertEqual(run(push, ["1.0.0", "1.1.0"])[1], tags)
         self.assertEqual(run(push, ["1.0.0", "1.1.0", "1.2.0"])[1], [])
         self.assertEqual(run(push, ["1.2.0"], event="push")[1], tags)  # a tag's own run always pushes
+        # A pushed tag moves `latest` only when it is the newest final one: v1.1.0 after v1.2.0 is a backport.
+        for ref, final in (("v1.2.0", "true"), ("v1.1.0", "false"), ("v1.3.0rc1", "false")):
+            self.assertIn(f"final={final}\n", run(choose, [], event="push", ref=ref)[0], ref)
+        [meta] = [s for s in jobs["publish-image"]["steps"] if s.get("id") == "meta"]
+        self.assertIn("latest=false", meta["with"]["flavor"].split())  # else type=semver adds `latest` by itself
 
     @unittest.skipUnless(shutil.which("bash"), "needs bash")
     def test_a_pep_440_pre_release_tag_gets_a_pre_release(self):
