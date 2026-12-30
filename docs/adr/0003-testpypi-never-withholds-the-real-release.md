@@ -38,11 +38,7 @@ release. A TestPyPI failure still fails the run.
 
 - Good: a TestPyPI-only fault no longer leaves a tag with images and no wheel.
 - Bad: a version can reach PyPI in a run that is marked failed because of TestPyPI.
-- `github-release` chains off `publish-pypi`, so it needs a status check of its own
-  (`if: "!cancelled() && needs.publish-pypi.result == 'success'"`): the implicit `success()` covers every ancestor
-  job, and a failed rehearsal would otherwise publish to PyPI and skip the Release.
-- This repo's `scripts/test_check_template.py` and the generated package's `tests/test_workflows.py` check both
-  `needs` / `if` pairs.
+- Gap: no test in this repo or in the generated package checks this `needs` / `if` pair.
 
 ## When to revisit
 
