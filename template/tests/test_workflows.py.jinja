@@ -86,6 +86,18 @@ def test_a_testpypi_failure_withholds_neither_pypi_nor_the_release() -> None:
     assert jobs["github-release"]["if"] == "!cancelled() && needs.publish-pypi.result == 'success'"
 
 
+def test_only_a_job_in_an_environment_can_mint_an_oidc_token() -> None:
+    """``id-token: write`` on the whole workflow also gave it to the jobs that build and run the package's own code.
+
+    A repo's own publishing job (argus-cortex's npm one) may hold it too, in an environment like the PyPI jobs."""
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text())
+    assert workflow["permissions"] == {"contents": "read"}
+    holders = {name for name, job in workflow["jobs"].items() if "id-token" in job.get("permissions", {})}
+    assert {"publish-testpypi", "publish-pypi"} <= holders
+    loose = {name for name in holders if not workflow["jobs"][name].get("environment")}
+    assert not loose, f"id-token: write on a job with no environment: {loose}"
+
+
 def _release_notes(changelog: str, version: str) -> str:
     """The workflow's awk extraction of one version's section, run on *changelog*."""
     import subprocess
