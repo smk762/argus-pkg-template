@@ -1,5 +1,7 @@
 """Unit tests for the template checks (stdlib unittest). Run from the repo root:
 ``python -m unittest scripts/test_check_template.py``."""
+import contextlib
+import io
 import os
 import re
 import shutil
@@ -104,7 +106,7 @@ class Checks(unittest.TestCase):
                   "argus-cortex/blob/dev/docs/adr/0001-record-architecture-decisions.md) for\nthe rules.\n")
         ours = cortex.replace("for\nthe rules.", "for the\nrules.")
         with tempfile.TemporaryDirectory() as d:
-            self.assertIn("no docs/adr/0000-template.md", ct.adr_template_drift(Path(d), cortex)[0])
+            self.assertIn("no readable docs/adr/0000-template.md", ct.adr_template_drift(Path(d), cortex)[0])
             adr = Path(d) / "docs" / "adr"
             adr.mkdir(parents=True)
             (adr / "0000-template.md").write_text(ours)
@@ -156,6 +158,51 @@ class Checks(unittest.TestCase):
         self.assertEqual(run(push, ["1.0.0", "1.1.0"])[1], tags)
         self.assertEqual(run(push, ["1.0.0", "1.1.0", "1.2.0"])[1], [])
         self.assertEqual(run(push, ["1.2.0"], event="push")[1], tags)  # a tag's own run always pushes
+
+    def test_a_render_that_was_not_checked_is_a_problem(self):
+        def main(rendered: Path) -> tuple[int, str]:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                return ct.main(["--rendered", str(rendered)]), out.getvalue()
+
+        with tempfile.TemporaryDirectory() as d:
+            code, out = main(Path(d) / "missing")
+            self.assertEqual(code, 1)
+            self.assertIn("missing is not a directory: nothing was checked", out)
+            self.assertIn("holds no files: nothing was checked", main(Path(d))[1])
+            (Path(d) / "latin.md").write_bytes("caf\u00e9 {{ project_name }}".encode("latin-1"))
+            (Path(d) / "module.pyc").write_bytes(b"\xe9\0")  # binary: no template text to miss
+            out = main(Path(d))[1]
+            self.assertIn("latin.md is not UTF-8, so it was not checked", out)
+            self.assertNotIn("module.pyc", out)
+
+    def test_a_file_that_is_not_utf_8_is_a_problem_not_a_crash(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("CLAUDE.md", "pyproject.toml", "tests/conftest.py", "docs/adr/0000-template.md"):
+                (Path(d) / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path(d) / name).write_bytes(b"# caf\xe9\n")
+            self.assertEqual(ct.seed(Path(d)), ["the render has no readable CLAUDE.md"])
+            self.assertEqual(ct.property_tests(Path(d)), ["the render has no readable pyproject.toml",
+                                                          "the render has no readable tests/conftest.py"])
+            self.assertEqual(ct.adr_template_drift(Path(d), "x"), ["the render has no readable docs/adr/0000-template.md"])
+
+    def test_a_hypothesis_profile_counts_only_when_the_conftest_runs_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "tests").mkdir()
+            (Path(d) / "pyproject.toml").write_text('[project.optional-dependencies]\ndev = ["hypothesis>=6.100"]\n')
+
+            def problems(conftest: str) -> int:
+                (Path(d) / "tests" / "conftest.py").write_text(conftest)
+                return len(ct.property_tests(Path(d)))
+
+            real = "".join(f'settings.register_profile("{p}", deadline=None)\n' for p in ("ci", "dev", "deep"))
+            real += 'settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE") or "dev")\n'
+            self.assertEqual(problems(real), 0)
+            self.assertEqual(problems(real.replace('os.environ.get("HYPOTHESIS_PROFILE")', 'os.environ["HYPOTHESIS_PROFILE"]')), 0)
+            self.assertEqual(problems("".join(f"# {line}\n" for line in real.splitlines())), 4)  # comments
+            self.assertEqual(problems("def unused():\n" + "".join(f"    {line}\n" for line in real.splitlines())), 4)
+            # The variable is named, but the profile loaded doesn't come from it.
+            self.assertEqual(problems(real.replace('os.environ.get("HYPOTHESIS_PROFILE") or ', "") + "# HYPOTHESIS_PROFILE\n"), 1)
+            self.assertEqual(problems("def broken(:\n"), 1)
 
     def test_this_template_passes(self):
         self.assertEqual(ct.unanswerable(ct.questions()), [])
