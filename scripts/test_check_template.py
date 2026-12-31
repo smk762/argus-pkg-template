@@ -107,6 +107,15 @@ class Checks(unittest.TestCase):
                                        ("src/build/x.py", "build", False)):
             self.assertIs(ignored(path, [pattern]), dropped, (path, pattern))
 
+    def test_the_generated_python_version_check_rejects_an_unquoted_version(self):
+        """YAML reads a bare 3.10 as 3.1, which the check then called outside `requires-python`."""
+        versions = template_functions("test_workflows.py.jinja", "_python_versions", imports="import json")["_python_versions"]
+        for bare in ("python-version: 3.10", "python-version: ['3.12', 3.10]", "python-versions: '[3.10]'"):
+            with self.assertRaisesRegex(AssertionError, "quote the version"):
+                versions(yaml.safe_load(bare))
+        quoted = "a: {python-version: '3.10'}\nb: {python-version: ['3.11']}\nc: {python-versions: '[\"3.12\"]'}"
+        self.assertEqual(versions(yaml.safe_load(quoted)), ["3.10", "3.11", "3.12"])
+
     def test_a_render_keeps_the_hypothesis_dependency_and_profiles(self):
         conftest = ('settings.register_profile("ci", derandomize=True)\nsettings.register_profile("dev")\n'
                     'settings.register_profile("deep")\nsettings.load_profile(os.environ.get("HYPOTHESIS_PROFILE"))\n')
