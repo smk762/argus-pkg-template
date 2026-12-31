@@ -143,10 +143,11 @@ def _run_on_import(node: ast.AST) -> Iterator[ast.AST]:
         yield from _run_on_import(child)
 
 
-def _settings_calls(tree: ast.Module, method: str) -> list[ast.Call]:
-    """The calls to Hypothesis's ``settings.<method>(...)``, with at least one argument, that an import runs."""
-    return [n for n in _run_on_import(tree) if isinstance(n, ast.Call) and n.args
-            and ast.unparse(n.func) in (f"settings.{method}", f"hypothesis.settings.{method}")]
+def _profile_names(tree: ast.Module, method: str) -> list[ast.expr]:
+    """The ``name`` argument, by position or keyword, of each ``settings.<method>(...)`` call that an import runs."""
+    calls = [n for n in _run_on_import(tree) if isinstance(n, ast.Call)
+             and ast.unparse(n.func) in (f"settings.{method}", f"hypothesis.settings.{method}")]
+    return [name for c in calls for name in (*c.args[:1], *(k.value for k in c.keywords if k.arg == "name"))]
 
 
 def _reads_env(node: ast.AST, name: str) -> bool:
@@ -173,11 +174,11 @@ def property_tests(rendered: Path) -> list[str]:
         tree = ast.parse(conftest)
     except (SyntaxError, ValueError):
         return out + ["the rendered tests/conftest.py is not valid Python"]
-    registered = {c.args[0].value for c in _settings_calls(tree, "register_profile") if isinstance(c.args[0], ast.Constant)}
+    registered = {n.value for n in _profile_names(tree, "register_profile") if isinstance(n, ast.Constant)}
     for profile in ("ci", "dev", "deep"):
         if profile not in registered:
             out.append(f"the rendered tests/conftest.py doesn't register the `{profile}` Hypothesis profile")
-    if not any(_reads_env(c.args[0], "HYPOTHESIS_PROFILE") for c in _settings_calls(tree, "load_profile")):
+    if not any(_reads_env(n, "HYPOTHESIS_PROFILE") for n in _profile_names(tree, "load_profile")):
         out.append("the rendered tests/conftest.py doesn't load a Hypothesis profile from HYPOTHESIS_PROFILE")
     return out
 
