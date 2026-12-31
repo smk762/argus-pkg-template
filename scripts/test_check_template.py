@@ -29,6 +29,13 @@ class Checks(unittest.TestCase):
         qs = {"project_name": {}, "a": {"default": "x"}, "b": {"when": "[[ x ]]"}, "c": {"type": "str"}}
         self.assertEqual(ct.unanswerable(qs), ["c"])
 
+    def test_no_render_needs_copiers_trust(self):
+        """`--trust` lets a template run its own code. render.yml renders a pull request's copy of this one."""
+        config = yaml.safe_load((ct.ROOT / "copier.yml").read_text())
+        self.assertEqual({"_tasks", "_migrations", "_jinja_extensions"} & config.keys(), set())
+        self.assertNotIn("--trust", (ct.ROOT / ".github" / "workflows" / "render.yml").read_text())
+        self.assertNotRegex((ct.ROOT / "README.md").read_text(), r"copier (copy|update)[^\n]*--trust")
+
     def test_shorthand_questions_become_dicts_that_keep_their_default(self):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "copier.yml"
