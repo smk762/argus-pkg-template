@@ -4,6 +4,7 @@ import contextlib
 import io
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import tempfile
@@ -22,6 +23,17 @@ def release_jobs() -> dict:
     both arms of an ``[% if %]``. Good for what no tag touches, such as a job's ``needs`` and ``if``."""
     text = (ct.ROOT / "template" / ".github" / "workflows" / "release.yml.jinja").read_text()
     return yaml.safe_load(re.sub(r"\[\[.*?\]\]", "0", re.sub(r"\[%.*?%\]", "", text)))["jobs"]
+
+
+def template_functions(test_file: str, *names: str, imports: str) -> dict:
+    """The functions *names* of a generated package's ``tests/`` file, loaded without a render and without the file's
+    own imports (pytest, hypothesis), which this repo's checks don't install."""
+    source = re.sub(r"\[%.*?%\]", "", (ct.ROOT / "template" / "tests" / test_file).read_text())
+    functions = re.findall(rf"^def (?:{'|'.join(names)})\(.*?(?=^(?:def|@)|\Z)", source, re.MULTILINE | re.DOTALL)
+    with tempfile.TemporaryDirectory() as d:
+        module = Path(d) / "functions.py"
+        module.write_text("\n".join([imports, *functions]))
+        return runpy.run_path(str(module))
 
 
 class Checks(unittest.TestCase):
@@ -89,17 +101,11 @@ class Checks(unittest.TestCase):
 
     def test_the_generated_dockerignore_check_reads_patterns_as_docker_does(self):
         """Runs the generated package's `_ignored`, whose `*` used to cross `/`."""
-        import fnmatch
-
-        source = (ct.ROOT / "template" / "tests" / "test_image_version.py.jinja").read_text()
-        source = re.sub(r"\[%.*?%\]", "", source)
-        functions = re.findall(r"^def (?:_matches|_ignored)\(.*?(?=^(?:def|@)|\Z)", source, re.MULTILINE | re.DOTALL)
-        scope: dict = {"fnmatch": fnmatch}
-        exec("\n".join(functions), scope)
+        ignored = template_functions("test_image_version.py.jinja", "_matches", "_ignored", imports="import fnmatch")["_ignored"]
         for path, pattern, dropped in (("README.md", "*.md", True), ("docs/x.md", "*.md", False),
                                        ("docs/x.md", "docs*", True), ("a/b/x.pyc", "**/*.pyc", True),
                                        ("src/build/x.py", "build", False)):
-            self.assertIs(scope["_ignored"](path, [pattern]), dropped, (path, pattern))
+            self.assertIs(ignored(path, [pattern]), dropped, (path, pattern))
 
     def test_a_render_keeps_the_hypothesis_dependency_and_profiles(self):
         conftest = ('settings.register_profile("ci", derandomize=True)\nsettings.register_profile("dev")\n'
