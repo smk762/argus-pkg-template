@@ -311,6 +311,16 @@ class Checks(unittest.TestCase):
             # The variable is named, but the profile loaded doesn't come from it.
             self.assertEqual(problems(real.replace('os.environ.get("HYPOTHESIS_PROFILE") or ', "") + "# HYPOTHESIS_PROFILE\n"), 1)
             self.assertEqual(problems("def broken(:\n"), 1)
+            # A name that comes from a constant or a loop over literals.
+            load = real.splitlines()[-1]
+            table = 'PROFILES: dict = {"ci": {"derandomize": True}, "dev": {}, "deep": {}}\n'
+            for registers in ('for name in ("ci", "dev", "deep"):\n    settings.register_profile(name)\n',
+                              table + "for name, options in PROFILES.items():\n    settings.register_profile(name, **options)\n",
+                              table + "[settings.register_profile(name) for name in PROFILES]\n",
+                              real.replace(load, "").replace('"ci"', "CI") + 'CI = "ci"\n'):
+                self.assertEqual(problems(registers + load), 0, registers)
+                self.assertEqual(problems(registers.replace('"deep"', '"long"') + load), 1, registers)
+            self.assertEqual(problems('for name in ("ci", "dev"):\n    settings.register_profile(name)\nOTHER = "deep"\n' + load), 1)
             by_keyword = real.replace("profile(", "profile(name=")
             self.assertEqual(problems(by_keyword), 0)
             self.assertEqual(problems(by_keyword.replace("name=", "parent=")), 4)

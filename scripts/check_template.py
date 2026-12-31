@@ -150,6 +150,31 @@ def _profile_names(tree: ast.Module, method: str) -> list[ast.expr]:
     return [name for c in calls for name in (*c.args[:1], *(k.value for k in c.keywords if k.arg == "name"))]
 
 
+def _strings(node: ast.expr, tree: ast.Module) -> set[str]:
+    """The strings *node* may stand for: those in it, and in what an import assigns to, or loops over for, its names."""
+    bound: dict[str, list[ast.expr]] = {}
+    for n in _run_on_import(tree):
+        if isinstance(n, ast.Assign):
+            targets, value = n.targets, n.value
+        elif isinstance(n, ast.AnnAssign) and n.value is not None:
+            targets, value = [n.target], n.value
+        elif isinstance(n, ast.For | ast.comprehension):
+            targets, value = [n.target], n.iter
+        else:
+            continue
+        for name in (t.id for target in targets for t in ast.walk(target) if isinstance(t, ast.Name)):
+            bound.setdefault(name, []).append(value)
+    found, seen, todo = set(), set(), [node]
+    while todo:
+        for n in ast.walk(todo.pop()):
+            if isinstance(n, ast.Constant) and isinstance(n.value, str):
+                found.add(n.value)
+            elif isinstance(n, ast.Name) and n.id not in seen:
+                seen.add(n.id)
+                todo += bound.get(n.id, [])
+    return found
+
+
 def _reads_env(node: ast.AST, name: str) -> bool:
     reads = (f"os.environ.get('{name}'", f"os.getenv('{name}'", f"os.environ['{name}'")
     return any(ast.unparse(n).startswith(reads) for n in ast.walk(node) if isinstance(n, ast.Call | ast.Subscript))
@@ -174,7 +199,7 @@ def property_tests(rendered: Path) -> list[str]:
         tree = ast.parse(conftest)
     except (SyntaxError, ValueError):
         return out + ["the rendered tests/conftest.py is not valid Python"]
-    registered = {n.value for n in _profile_names(tree, "register_profile") if isinstance(n, ast.Constant)}
+    registered = {s for n in _profile_names(tree, "register_profile") for s in _strings(n, tree)}
     for profile in ("ci", "dev", "deep"):
         if profile not in registered:
             out.append(f"the rendered tests/conftest.py doesn't register the `{profile}` Hypothesis profile")
