@@ -126,8 +126,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF_NAME}"
+          # Any PEP 440 pre- or dev-release spelling: rc1, -rc.1, a, .pre1, .dev1, .post1.dev2. A .post1 alone isn't one.
           prerelease=""
-          case "$tag" in *-*|*rc*|*a[0-9]*|*b[0-9]*) prerelease="--prerelease" ;; esac
+          if echo "$tag" | grep -Eqi 'dev|[^a-z](a|b|c|rc|pre)'; then prerelease="--prerelease"; fi
           if gh release view "$tag" >/dev/null 2>&1; then
             # A re-run, or a Release made by hand: refresh its notes and assets rather than failing.
             # `view` finds a draft too, and `edit` leaves it one unless told otherwise: publish it once it has its assets.
@@ -139,10 +140,10 @@ jobs:
 
   release-tag:
     # The tag the image jobs build: the pushed one, or on a cortex dispatch the
-    # newest final release whose image is published. `final` says whether the tag
-    # is a final vX.Y.Z: only then does the image move `latest`, so neither
-    # v0.2.0-rc1 nor the PEP 440 v0.2.0rc1 does, and a dispatch never rebuilds a
-    # pre-release.
+    # newest final release whose image is published. `final` says whether the image
+    # moves `latest`: only a final vX.Y.Z does, so neither v0.2.0-rc1 nor the PEP 440
+    # v0.2.0rc1, and only the newest, so a backport (v0.1.5 after v0.2.0) doesn't move
+    # it back. A dispatch never rebuilds a pre-release.
     # A dispatch replaces an image and never publishes a tag's first one: that is
     # the tag's own run, behind test-install. A tag whose release failed or is
     # still running has no image, so the dispatch passes it by.
@@ -152,11 +153,11 @@ jobs:
       packages: read # a dispatch asks the registry which tags have an image
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }} # the tag without its v
       sha: ${{ steps.tag.outputs.sha }}
       final: ${{ steps.tag.outputs.final }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'repository_dispatch'
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: github.event_name == 'repository_dispatch'
         with:
@@ -168,17 +169,23 @@ jobs:
           CORTEX_VERSION: ${{ github.event.client_payload.version }}
           IMAGE: ghcr.io/${{ github.repository_owner }}/[[ image_name ]]
         run: |
+          refs=$(git ls-remote --tags origin 'refs/tags/v*')
+          # The final releases, newest first.
+          finals=$(echo "$refs" | sed -n 's|.*refs/tags/\(v[0-9]*\.[0-9]*\.[0-9]*\)\(\^{}\)\{0,1\}$|\1|p' | sort -urV)
           if [ "$GITHUB_EVENT_NAME" != repository_dispatch ]; then
             if echo "$GITHUB_REF_NAME" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'; then final=true; else final=false; fi
-            { echo "tag=$GITHUB_REF_NAME"; echo "sha=$GITHUB_SHA"; echo "final=$final"; } >> "$GITHUB_OUTPUT"
+            if [ "$final" = true ] && [ "$(echo "$finals" | head -n1)" != "$GITHUB_REF_NAME" ]; then
+              echo "::notice::$GITHUB_REF_NAME is not the newest final release, so it does not move latest."
+              final=false
+            fi
+            { echo "tag=$GITHUB_REF_NAME"; echo "version=${GITHUB_REF_NAME#v}"; echo "sha=$GITHUB_SHA"; echo "final=$final"; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          refs=$(git ls-remote --tags origin 'refs/tags/v*')
           repo=$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')
           tag=""
           # Newest first. The registry answers the same for a missing tag and a refused login,
           # so each tag passed by is named in the run.
-          for t in $(echo "$refs" | sed -n 's|.*refs/tags/\(v[0-9]*\.[0-9]*\.[0-9]*\)\(\^{}\)\{0,1\}$|\1|p' | sort -urV); do
+          for t in $finals; do
             if docker manifest inspect "$repo:${t#v}" > /dev/null 2>&1; then
               tag=$t
               break
@@ -192,7 +199,7 @@ jobs:
           # An annotated tag lists its commit on the peeled ^{} line.
           sha=$(echo "$refs" | awk -v t="refs/tags/$tag" '$2 == t {l = $1} $2 == t "^{}" {p = $1} END {print p ? p : l}')
           echo "Rebuilding $tag ($sha) for cortex $CORTEX_VERSION."
-          { echo "tag=$tag"; echo "sha=$sha"; echo "final=true"; } >> "$GITHUB_OUTPUT"
+          { echo "tag=$tag"; echo "version=${tag#v}"; echo "sha=$sha"; echo "final=true"; } >> "$GITHUB_OUTPUT"
 
   publish-image:
     runs-on: ubuntu-latest
@@ -218,7 +225,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.release-tag.outputs.tag }}
+          ref: ${{ needs.release-tag.outputs.sha }} # the commit the revision label names, even if the tag moves
           fetch-depth: [[ 1 if version_build_arg else 0 ]] # hatch-vcs reads the tag from git history
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -230,15 +237,19 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository_owner }}/[[ image_name ]]
-[% if gpu_variant %]          flavor: |
-            suffix=${{ matrix.suffix }},onlatest=true
+          # Without latest=false, type=semver adds `latest` by itself for every final version.
+          flavor: |
+            latest=false
+[% if gpu_variant %]            suffix=${{ matrix.suffix }},onlatest=true
 [% endif %]          labels: org.opencontainers.image.revision=${{ needs.release-tag.outputs.sha }}
           tags: |
-            type=semver,pattern={{version}},value=${{ needs.release-tag.outputs.tag }}
+            # Raw: type=semver drops a PEP 440 spelling such as v0.2.0rc1, which left that release
+            # with no tag at all. The top priority makes it meta's version too.
+            type=raw,value=${{ needs.release-tag.outputs.version }},priority=1000
             type=semver,pattern={{major}}.{{minor}},value=${{ needs.release-tag.outputs.tag }}
-            # Only a final release moves `latest`. The trigger is `v*`, so without
-            # this guard a `v0.2.0-rc1` or `v0.2.0rc1` tag would repoint every
-            # `:latest` user at a candidate (tests/test_image_version.py checks it).
+            # Only the newest final release moves `latest`. The trigger is `v*`, so without
+            # this guard a `v0.2.0-rc1`, a `v0.2.0rc1` or a backport would repoint every
+            # `:latest` user at it (tests/test_image_version.py checks it).
             type=raw,value=latest,enable=${{ needs.release-tag.outputs.final == 'true' }}
 [% if gpu_variant %]      # The package version, from the tag: meta's version carries the "-gpu" suffix.
       - id: ver

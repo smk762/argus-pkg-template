@@ -113,13 +113,14 @@ in the build, so an allow-list `.dockerignore` (`*`, then `!src/` ...) is fine.
 The generated `tests/test_image_version.py` checks the first (skipping it under
 `true`), and that the build-arg stays wired either way.
 
-## Only a final release moves `latest`
+## Only the newest final release moves `latest`
 
 The release triggers on `v*`, so it also runs for a pre-release tag such as
 `v0.2.0-rc1`. That tag publishes `0.2.0-rc1` but never moves `latest` (or
 `latest-gpu`): the `latest` entry carries
-`enable=${{ !contains(needs.release-tag.outputs.tag, '-') }}`. Before this,
-the template moved `latest` on every tag; argus-forge and argus-puppet each
+`enable=${{ needs.release-tag.outputs.final == 'true' }}`. A backport doesn't
+move it either: `v0.1.5` pushed after `v0.2.0` publishes `0.1.5` and `0.1`, and
+`latest` stays on `0.2.0`. Before this, the template moved `latest` on every tag; argus-forge and argus-puppet each
 patched it locally, and a `copier update` now brings the same guard. The
 generated `tests/test_image_version.py` checks it.
 

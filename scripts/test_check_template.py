@@ -147,6 +147,31 @@ class Checks(unittest.TestCase):
             self.assertEqual(len(ct.adr_template_drift(Path(d), cortex)), 1)
 
     @unittest.skipUnless(shutil.which("bash"), "needs bash")
+    def test_a_pep_440_pre_release_tag_gets_a_pre_release(self):
+        """The generated package's tests/test_image_version.py checks every spelling against `packaging`."""
+        [script] = [s["run"] for s in release_jobs()["github-release"]["steps"] if "gh release create" in s.get("run", "")]
+        decide = script[:script.index("if gh release view")] + 'echo "$prerelease"'
+        for tag, pre in (("v1.2.0", False), ("v1.2.0.post1", False), ("v1.2.0-rc1", True), ("v1.2.0rc1", True),
+                         ("v1.2.0a", True), ("v1.2.0.pre1", True), ("v1.2.0.dev1", True)):
+            out = subprocess.run(["bash", "--norc", "-e", "-c", decide], check=True, capture_output=True, text=True,
+                                 env={"GITHUB_REF_NAME": tag, "PATH": os.environ["PATH"]}).stdout.strip()
+            self.assertEqual(out, "--prerelease" if pre else "", tag)
+
+    def test_the_image_is_built_from_the_commit_its_revision_label_names(self):
+        steps = release_jobs()["publish-image"]["steps"]
+        [checkout] = [s for s in steps if s.get("uses", "").startswith("actions/checkout")]
+        [meta] = [s for s in steps if s.get("id") == "meta"]
+        self.assertEqual(checkout["with"]["ref"], "${{ needs.release-tag.outputs.sha }}")
+        self.assertIn(f"image.revision={checkout['with']['ref']}", meta["with"]["labels"])
+
+    def test_a_pep_440_pre_release_tag_gets_an_image_tag(self):
+        """metadata-action's type=semver skips v0.2.0rc1, so its image had no tag to check or push."""
+        jobs = release_jobs()
+        [meta] = [s for s in jobs["publish-image"]["steps"] if s.get("id") == "meta"]
+        self.assertIn("type=raw,value=${{ needs.release-tag.outputs.version }},priority=1000", meta["with"]["tags"])
+        self.assertIn("version", jobs["release-tag"]["outputs"])
+
+    @unittest.skipUnless(shutil.which("bash"), "needs bash")
     def test_a_cortex_dispatch_rebuilds_only_a_published_image_and_never_over_a_newer_one(self):
         """ADR-0012. The newest vX.Y.Z git tag was rebuilt and pushed as `latest` whether or not its release had
         passed or finished, and a slow rebuild could land on top of a release published meanwhile."""
@@ -156,7 +181,8 @@ class Checks(unittest.TestCase):
         [push] = [s["run"] for s in jobs["publish-image"]["steps"] if "docker push" in str(s.get("run", ""))]
         tags = ["ghcr.io/o/img:1.1.0", "ghcr.io/o/img:1.1", "ghcr.io/o/img:latest"]
 
-        def run(script: str, published: list[str], event: str = "repository_dispatch") -> tuple[str, list[str]]:
+        def run(script: str, published: list[str], event: str = "repository_dispatch",
+                ref: str = "") -> tuple[str, list[str]]:
             """*script* as the runner runs it, with a `git` that lists *refs* and a `docker` that finds a manifest
             only for *published*. Returns what it wrote to $GITHUB_OUTPUT and the tags it pushed."""
             with tempfile.TemporaryDirectory() as d:
@@ -172,20 +198,28 @@ class Checks(unittest.TestCase):
                 env = {"PATH": f"{d}{os.pathsep}{os.environ['PATH']}", "GITHUB_EVENT_NAME": event,
                        "GITHUB_OUTPUT": f"{d}/output", "IMAGE": "ghcr.io/O/img", "CORTEX_VERSION": "9",
                        "TAGS": "\n".join(tags), "TAG": "v1.1.0"}
+                if event == "push":
+                    env |= {"GITHUB_REF_NAME": ref, "GITHUB_SHA": "abc"}
                 if script is push:
                     env["IMAGE"] = tags[0]
-                subprocess.run(["bash", "-e", "-c", script], env=env, check=True, capture_output=True)
+                # --norc as on a runner: with a socket for stdin bash reads ~/.bashrc, whose PATH finds the real tools.
+                subprocess.run(["bash", "--norc", "-e", "-c", script], env=env, check=True, capture_output=True)
                 return (Path(d) / "output").read_text(), (Path(d) / "pushed").read_text().split()
 
         # v1.2.0 is tagged, but its release failed or is still running: it has no image to replace.
-        self.assertEqual(run(choose, ["1.0.0", "1.1.0"])[0], "tag=v1.1.0\nsha=b2\nfinal=true\n")
-        self.assertEqual(run(choose, ["1.0.0", "1.1.0", "1.2.0"])[0], "tag=v1.2.0\nsha=c1\nfinal=true\n")
+        self.assertEqual(run(choose, ["1.0.0", "1.1.0"])[0], "tag=v1.1.0\nversion=1.1.0\nsha=b2\nfinal=true\n")
+        self.assertEqual(run(choose, ["1.0.0", "1.1.0", "1.2.0"])[0], "tag=v1.2.0\nversion=1.2.0\nsha=c1\nfinal=true\n")
         self.assertEqual(run(choose, [])[0], "")
         self.assertEqual(jobs["release-tag"]["permissions"], {"contents": "read", "packages": "read"})
         # v1.2.0 published while the rebuild of v1.1.0 ran: pushing would move `latest` back onto 1.1.0.
         self.assertEqual(run(push, ["1.0.0", "1.1.0"])[1], tags)
         self.assertEqual(run(push, ["1.0.0", "1.1.0", "1.2.0"])[1], [])
         self.assertEqual(run(push, ["1.2.0"], event="push")[1], tags)  # a tag's own run always pushes
+        # A pushed tag moves `latest` only when it is the newest final one: v1.1.0 after v1.2.0 is a backport.
+        for ref, final in (("v1.2.0", "true"), ("v1.1.0", "false"), ("v1.3.0rc1", "false")):
+            self.assertIn(f"final={final}\n", run(choose, [], event="push", ref=ref)[0], ref)
+        [meta] = [s for s in jobs["publish-image"]["steps"] if s.get("id") == "meta"]
+        self.assertIn("latest=false", meta["with"]["flavor"].split())  # else type=semver adds `latest` by itself
 
     def test_a_render_that_was_not_checked_is_a_problem(self):
         def main(rendered: Path) -> tuple[int, str]:
