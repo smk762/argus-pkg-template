@@ -25,7 +25,23 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: 0 # hatch-vcs reads the tag; the next step needs both branches' history
+      - name: The tagged commit is on the release branch
+        # Every publishing job chains off this one, so a tag on a commit that never went
+        # through a reviewed branch publishes nothing. A final is on main; a pre-release
+        # may still be on dev.
+        run: |
+          branches="main"
+          # The github-release job's test for a PEP 440 pre- or dev-release.
+          if echo "$GITHUB_REF_NAME" | grep -Eqi 'dev|[^a-z](a|b|c|rc|pre)'; then branches="dev main"; fi
+          for branch in $branches; do
+            if git merge-base --is-ancestor "$GITHUB_SHA" "origin/$branch"; then
+              echo "$GITHUB_REF_NAME is on $branch"
+              exit 0
+            fi
+          done
+          echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not on: $branches. Nothing is published."
+          exit 1
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           enable-cache: true
@@ -140,7 +156,7 @@ jobs:
 
   release-tag:
     # The tag the image jobs build: the pushed one, or on a cortex dispatch the
-    # newest final release whose image is published. `final` says whether the image
+    # newest final release on main whose image is published. `final` says whether the image
     # moves `latest`: only a final vX.Y.Z does, so neither v0.2.0-rc1 nor the PEP 440
     # v0.2.0rc1, and only the newest, so a backport (v0.1.5 after v0.2.0) doesn't move
     # it back. A dispatch never rebuilds a pre-release.
@@ -158,6 +174,8 @@ jobs:
       final: ${{ steps.tag.outputs.final }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # a dispatch checks that the tag's commit is on main
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: github.event_name == 'repository_dispatch'
         with:
@@ -186,6 +204,12 @@ jobs:
           # Newest first. The registry answers the same for a missing tag and a refused login,
           # so each tag passed by is named in the run.
           for t in $finals; do
+            # An annotated tag lists its commit on the peeled ^{} line.
+            sha=$(echo "$refs" | awk -v t="refs/tags/$t" '$2 == t {l = $1} $2 == t "^{}" {p = $1} END {print p ? p : l}')
+            if ! git merge-base --is-ancestor "$sha" origin/main; then
+              echo "::warning::$t ($sha) is not on main, so it is not rebuilt."
+              continue
+            fi
             if docker manifest inspect "$repo:${t#v}" > /dev/null 2>&1; then
               tag=$t
               break
@@ -196,8 +220,6 @@ jobs:
             echo "::notice::No published image yet, so nothing to rebuild for cortex $CORTEX_VERSION."
             exit 0
           fi
-          # An annotated tag lists its commit on the peeled ^{} line.
-          sha=$(echo "$refs" | awk -v t="refs/tags/$tag" '$2 == t {l = $1} $2 == t "^{}" {p = $1} END {print p ? p : l}')
           echo "Rebuilding $tag ($sha) for cortex $CORTEX_VERSION."
           { echo "tag=$tag"; echo "version=${tag#v}"; echo "sha=$sha"; echo "final=true"; } >> "$GITHUB_OUTPUT"
 

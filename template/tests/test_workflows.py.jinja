@@ -6,7 +6,10 @@ A package with ``python_min: 3.12`` once inherited a hard-coded 3.11 release mat
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -66,6 +69,76 @@ def _release_jobs() -> dict:
     return yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text())["jobs"]
 
 
+@pytest.fixture
+def commits(tmp_path: Path) -> dict[str, str]:
+    """A checkout in *tmp_path* with origin's main, dev and an unmerged branch, each one commit ahead of the last."""
+    found = {}
+    _git(tmp_path, "init", "-q")
+    for branch in ("main", "dev", "unmerged"):
+        _git(tmp_path, "commit", "-q", "--allow-empty", "-m", branch)
+        _git(tmp_path, "update-ref", f"refs/remotes/origin/{branch}", "HEAD")
+        found[branch] = _git(tmp_path, "rev-parse", "HEAD")
+    return found
+
+
+def _env(home: Path) -> dict[str, str]:
+    """No GIT_DIR and no user config, so git can only touch the repo in *home*."""
+    return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(home), "GIT_CONFIG_GLOBAL": os.devnull}
+
+
+def _git(repo: Path, *args: str) -> str:
+    who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    done = subprocess.run(["git", *who, *args], cwd=repo, env=_env(repo), capture_output=True, text=True, check=True)
+    return done.stdout.strip()
+
+
+@pytest.mark.skipif(not (shutil.which("bash") and shutil.which("git")), reason="needs bash and git")
+@pytest.mark.parametrize(
+    ("tag", "branch", "publishes"),
+    [
+        ("v1.0.0", "main", True),
+        ("v1.0.0rc1", "main", True),
+        ("v1.1.0", "dev", False),
+        ("v1.1.0.post1", "dev", False),  # a post-release is a final one
+        ("v1.1.0-rc.1", "dev", True),
+        ("v1.1.0a", "dev", True),
+        ("v1.1.0.dev1", "dev", True),
+        ("v9.0.0", "unmerged", False),
+        ("v9.0.0rc1", "unmerged", False),
+    ],
+)
+def test_a_tag_must_be_on_the_release_branch(
+    tmp_path: Path, commits: dict[str, str], tag: str, branch: str, publishes: bool
+) -> None:
+    """A tag pushed on an unmerged branch was published to PyPI and moved ``latest``. A final must be on main, a
+    pre-release on dev or main."""
+    job = _release_jobs()["build"]
+    steps = job["steps"]
+    [gate] = [i for i, step in enumerate(steps) if "merge-base" in step.get("run", "")]
+    assert gate < next(i for i, step in enumerate(steps) if "uv build" in step.get("run", ""))
+    assert not {"if", "continue-on-error"} & steps[gate].keys() and "continue-on-error" not in job
+    assert steps[0]["with"]["fetch-depth"] == 0
+    done = subprocess.run(
+        ["bash", "--norc", "-e", "-c", steps[gate]["run"]],
+        cwd=tmp_path,
+        env=_env(tmp_path) | {"GITHUB_REF_NAME": tag, "GITHUB_SHA": commits[branch]},
+        capture_output=True,
+        text=True,
+    )
+    assert (done.returncode == 0) is publishes, done.stdout + done.stderr
+    assert ("Nothing is published" in done.stdout) is not publishes
+
+
+def test_every_publishing_job_waits_for_the_branch_check() -> None:
+    """The check is in ``build``; the image job runs without it only on a dispatch, which checks main itself."""
+    jobs = _release_jobs()
+    assert jobs["test-install"]["needs"] == "build"
+    assert "test-install" in jobs["publish-testpypi"]["needs"]
+    assert "test-install" in jobs["publish-image"]["needs"]
+    passed = "(needs.test-install.result == 'success' || github.event_name == 'repository_dispatch')"
+    assert passed in jobs["publish-image"]["if"]
+
+
 def test_a_tag_gets_a_github_release_after_pypi() -> None:
     """argus-echo v0.1.0 tagged and published with no GitHub Release: its release workflow had no job for one."""
     job = _release_jobs()["github-release"]
@@ -100,8 +173,6 @@ def test_only_a_job_in_an_environment_can_mint_an_oidc_token() -> None:
 
 def _release_notes(changelog: str, version: str) -> str:
     """The workflow's awk extraction of one version's section, run on *changelog*."""
-    import subprocess
-
     [step] = [s for s in _release_jobs()["github-release"]["steps"] if "awk" in s.get("run", "")]
     awk = next(line for line in step["run"].splitlines() if "awk" in line).strip().removesuffix("\\").strip()
     program = awk.split("'")[1]

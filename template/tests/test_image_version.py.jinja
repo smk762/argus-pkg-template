@@ -160,12 +160,22 @@ def _images(*versions: str) -> set[str]:
     return {f"ghcr.io/owner/img:{version}" for version in versions}
 
 
-def _on_dispatch(script: str, tmp_path: Path, published: set[str], event: str = "repository_dispatch", **env: str):
-    """Run a workflow step's *script* as the runner does, with a ``git`` that lists ``_REFS`` and a ``docker`` that
-    finds a manifest only for the *published* images. Returns what the step wrote to ``$GITHUB_OUTPUT`` and pushed."""
+def _on_dispatch(
+    script: str,
+    tmp_path: Path,
+    published: set[str],
+    event: str = "repository_dispatch",
+    unmerged: str = "none",
+    **env: str,
+):
+    """Run a workflow step's *script* as the runner does, with a ``git`` that lists ``_REFS`` and has every commit but
+    *unmerged* on main, and a ``docker`` that finds a manifest only for the *published* images. Returns what the step wrote to ``$GITHUB_OUTPUT`` and pushed."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
-    (bin_dir / "git").write_text('#!/bin/sh\ncat "$STUB_REFS"\n')
+    (bin_dir / "git").write_text(
+        '#!/bin/sh\nif [ "$1" = merge-base ]; then [ "$3 $4" != "$STUB_UNMERGED origin/main" ]; exit; fi\n'
+        'cat "$STUB_REFS"\n'
+    )
     (bin_dir / "docker").write_text(
         '#!/bin/sh\nif [ "$1" = push ]; then echo "$2" >> "$STUB_PUSHED"; exit 0; fi\n'
         '[ "$1 $2" = "manifest inspect" ] && grep -qxF "$3" "$STUB_PUBLISHED"\n'
@@ -186,6 +196,7 @@ def _on_dispatch(script: str, tmp_path: Path, published: set[str], event: str = 
             "STUB_REFS": str(files["refs"]),
             "STUB_PUBLISHED": str(files["published"]),
             "STUB_PUSHED": str(files["pushed"]),
+            "STUB_UNMERGED": unmerged,
             **env,
         },
         capture_output=True,
@@ -222,6 +233,25 @@ def test_a_cortex_dispatch_rebuilds_the_newest_published_final_release(
     login = next(i for i, s in enumerate(job["steps"]) if str(s.get("uses", "")).startswith("docker/login-action"))
     assert job["steps"][login]["if"] == "github.event_name == 'repository_dispatch'"
     assert login < next(i for i, s in enumerate(job["steps"]) if s.get("id") == "tag")
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    ("unmerged", "rebuilt"),
+    [("ccc1", "v1.1.0"), ("bbb2", "v1.2.0"), ("bbb1", "v1.2.0")],  # v1.2.0 is ccc1; v1.1.0 is annotated, on bbb2
+)
+def test_a_cortex_dispatch_passes_by_a_tag_that_is_not_on_main(tmp_path: Path, unmerged: str, rebuilt: str) -> None:
+    """An image published from an unmerged commit would be rebuilt, and pushed as ``latest``, on every dispatch."""
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text())
+    steps = workflow["jobs"]["release-tag"]["steps"]
+    [script] = [s["run"] for s in steps if s.get("id") == "tag"]
+    images = _images("1.0.0", "1.1.0", "1.2.0")
+    outputs, _ = _on_dispatch(
+        script, tmp_path, images, unmerged=unmerged, IMAGE="ghcr.io/owner/img", CORTEX_VERSION="9"
+    )
+    assert outputs["tag"] == rebuilt
+    [checkout] = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout")]
+    assert checkout["with"]["fetch-depth"] == 0  # the check needs main's history
 
 
 @needs_bash
