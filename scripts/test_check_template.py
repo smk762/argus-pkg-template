@@ -64,6 +64,14 @@ class Checks(unittest.TestCase):
             # Plain enough to be Python as well as Jinja, so no Jinja is needed here.
             self.assertEqual(eval(expression, {"project_name": name}), slug)
 
+    def test_the_live_demo_badge_escapes_its_host_for_shields_io(self):
+        """shields.io splits label-message-colour on `-` and reads `_` as a space; doubled, each is itself."""
+        [filters] = re.findall(r"badge/live_demo-\[\[ demo_url (.*?) \]\]-", (ct.ROOT / "template" / "README.md.jinja").read_text())
+        message = "https://my-demo_1.example.dev/"
+        for old, new in re.findall(r"\| replace\('(.*?)', '(.*?)'\)", filters):
+            message = message.replace(old, new)
+        self.assertEqual(message, "my--demo__1.example.dev")
+
     def test_stray_looks_inside_a_render_that_sits_under_a_git_or_venv_directory(self):
         with tempfile.TemporaryDirectory() as d:
             for ancestor in (".git", ".venv"):
