@@ -1,0 +1,10 @@
+# Lints this repo's own scripts. A generated package has its own config, in template/pyproject.toml.jinja,
+# with the same rules.
+target-version = "py311"
+line-length = 120
+src = ["."]
+extend-exclude = ["template"]
+
+[lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+ignore = ["E501", "B008"]
