@@ -132,11 +132,15 @@ def seed(rendered: Path) -> list[str]:
 
 
 def _run_on_import(node: ast.AST) -> Iterator[ast.AST]:
-    """The nodes under *node* that importing the module runs: a function's body is not among them."""
-    for child in ast.iter_child_nodes(node):
-        if not isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
-            yield child
-            yield from _run_on_import(child)
+    """The nodes under *node* that importing the module runs. Of a function that is its decorators and defaults, not
+    its body (nor its annotations, which `from __future__ import annotations` and Python 3.14 leave unevaluated)."""
+    children = ast.iter_child_nodes(node)
+    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+        defaults = [d for d in (*node.args.defaults, *node.args.kw_defaults) if d is not None]
+        children = iter([*getattr(node, "decorator_list", []), *defaults])
+    for child in children:
+        yield child
+        yield from _run_on_import(child)
 
 
 def _settings_calls(tree: ast.Module, method: str) -> list[ast.Call]:

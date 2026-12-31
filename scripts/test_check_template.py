@@ -311,6 +311,12 @@ class Checks(unittest.TestCase):
             # The variable is named, but the profile loaded doesn't come from it.
             self.assertEqual(problems(real.replace('os.environ.get("HYPOTHESIS_PROFILE") or ', "") + "# HYPOTHESIS_PROFILE\n"), 1)
             self.assertEqual(problems("def broken(:\n"), 1)
+            # Importing the module runs a function's decorators and defaults, though not its body.
+            ci = 'settings.register_profile("ci", deadline=None)'
+            for runs in (f"def f(x={ci}): ...", f"def f(*, y, x={ci}): ...", f"f = lambda x={ci}: x",
+                         f"@wrap({ci})\ndef f(): ...", f"@wrap({ci})\nasync def f(): ..."):
+                self.assertEqual(problems(real.replace(ci, runs)), 0, runs)
+            self.assertEqual(problems(real.replace(ci, f"f = lambda: {ci}")), 1)
 
     def test_this_template_passes(self):
         self.assertEqual(ct.unanswerable(ct.questions()), [])
