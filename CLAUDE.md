@@ -58,6 +58,11 @@ Each row names what enforces it. An **UNENFORCED** row is a known gap: when one 
   uvx copier copy . /tmp/scaffold-test --data project_name=argus-x --data description="x" --defaults
   ```
   Try it with `has_cli` / `has_server` / `gpu_variant` on and off — those flags gate whole blocks (`[% if has_server %]…[% endif %]`).
+- **Run the tests** (the checks in `scripts/`, which also run the release workflow's scripts against stubs):
+  ```bash
+  uv run --no-project --with pyyaml --with pytest python -m pytest -q scripts
+  ```
+  `render.yml` runs the same file with `python -m unittest`. A generated package has its own tests: `make install test` in a render.
 - `uvx ruff@0.15.16 check` lints `scripts/` (config in `ruff.toml`); `render.yml`'s `checks` job runs it.
 - Conditional fields use `when:` in `copier.yml` (e.g. `cli_name` only when `has_cli`). Whitespace in `[% if %]` blocks is load-bearing in rendered output (pyproject/Dockerfile) — match the existing style.
 - The **release** workflow is intentionally a top-level workflow, not a call into `argus-ci`: PyPI trusted publishing can't run inside a reusable workflow.
