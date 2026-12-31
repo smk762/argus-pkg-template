@@ -182,7 +182,7 @@ class Checks(unittest.TestCase):
         tags = ["ghcr.io/o/img:1.1.0", "ghcr.io/o/img:1.1", "ghcr.io/o/img:latest"]
 
         def run(script: str, published: list[str], event: str = "repository_dispatch",
-                ref: str = "", unmerged: str = "none") -> tuple[str, list[str]]:
+                ref: str = "", unmerged: str = "none", tag: str = "v1.1.0") -> tuple[str, list[str]]:
             """*script* as the runner runs it, with a `git` that lists *refs* and has every commit but *unmerged* on
             main, and a `docker` that finds a manifest only for *published*. Returns what it wrote to $GITHUB_OUTPUT and the tags it pushed."""
             with tempfile.TemporaryDirectory() as d:
@@ -199,7 +199,7 @@ class Checks(unittest.TestCase):
                     (Path(d) / name).write_text("")
                 env = {"PATH": f"{d}{os.pathsep}{os.environ['PATH']}", "GITHUB_EVENT_NAME": event,
                        "GITHUB_OUTPUT": f"{d}/output", "IMAGE": "ghcr.io/O/img", "CORTEX_VERSION": "9",
-                       "TAGS": "\n".join(tags), "TAG": "v1.1.0"}
+                       "TAGS": "\n".join(tags), "TAG": tag}
                 if event == "push":
                     env |= {"GITHUB_REF_NAME": ref, "GITHUB_SHA": "abc"}
                 if script is push:
@@ -222,7 +222,9 @@ class Checks(unittest.TestCase):
         # v1.2.0 published while the rebuild of v1.1.0 ran: pushing would move `latest` back onto 1.1.0.
         self.assertEqual(run(push, ["1.0.0", "1.1.0"])[1], tags)
         self.assertEqual(run(push, ["1.0.0", "1.1.0", "1.2.0"])[1], [])
-        self.assertEqual(run(push, ["1.2.0"], event="push")[1], tags)  # a tag's own run always pushes
+        # A tag's own run always pushes X.Y.Z. `latest` stays with a newer tag, even one pushed since release-tag ran.
+        self.assertEqual(run(push, [], event="push")[1], tags[:2])
+        self.assertEqual(run(push, [], event="push", tag="v1.2.0")[1], tags)
         # A pushed tag moves `latest` only when it is the newest final one: v1.1.0 after v1.2.0 is a backport.
         for ref, final in (("v1.2.0", "true"), ("v1.1.0", "false"), ("v1.3.0rc1", "false")):
             self.assertIn(f"final={final}\n", run(choose, [], event="push", ref=ref)[0], ref)

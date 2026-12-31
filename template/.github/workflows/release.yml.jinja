@@ -327,21 +327,34 @@ jobs:
           IMAGE: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
 [% if gpu_variant %]          SUFFIX: ${{ matrix.suffix }}
 [% endif %]        run: |
+          # The final releases newer than $TAG, read now: the build took minutes, and a re-run of
+          # this job alone keeps the `final` that release-tag decided the first time.
+          refs=$(git ls-remote --tags origin 'refs/tags/v*')
+          newer=$(echo "$refs" \
+            | sed -n 's|.*refs/tags/\(v[0-9]*\.[0-9]*\.[0-9]*\)\(\^{}\)\{0,1\}$|\1|p' | sort -uV \
+            | awk -v t="$TAG" 'seen; $0 == t {seen = 1}')
+          held=""
           if [ "$GITHUB_EVENT_NAME" = repository_dispatch ]; then
-            # The build took minutes. A release newer than $TAG may have published since
+            # A release newer than $TAG may have published since
             # release-tag chose it, and pushing now would move `latest` and X.Y back onto the
             # older build. Not a `concurrency` group: one keeps a single waiting job, so a
             # third run would cancel a waiting release's image.
-            newer=$(git ls-remote --tags origin 'refs/tags/v*' \
-              | sed -n 's|.*refs/tags/\(v[0-9]*\.[0-9]*\.[0-9]*\)\(\^{}\)\{0,1\}$|\1|p' | sort -uV \
-              | awk -v t="$TAG" 'seen; $0 == t {seen = 1}')
             for t in $newer; do
               if docker manifest inspect "${IMAGE%:*}:${t#v}${SUFFIX:-}" > /dev/null 2>&1; then
                 echo "::notice::$t was published while $TAG was rebuilding, so $TAG is not pushed over it."
                 exit 0
               fi
             done
+          else
+            # A tag's own run always pushes X.Y.Z, but `latest` and X.Y stay with a newer release.
+            for t in $newer; do
+              held="$held latest${SUFFIX:-}"
+              if [ "${t%.*}" = "${TAG%.*}" ]; then held="$held $(echo "${t%.*}" | tr -d v)${SUFFIX:-}"; fi
+            done
           fi
           for tag in $TAGS; do
-            docker push "$tag"
+            case " $held " in
+              *" ${tag##*:} "*) echo "::notice::A release newer than $TAG exists, so $TAG does not move ${tag##*:}." ;;
+              *) docker push "$tag" ;;
+            esac
           done
