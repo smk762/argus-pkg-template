@@ -70,8 +70,13 @@ def _files(rendered: Path) -> list[tuple[Path, Path]]:
     return out
 
 
+def _binary(rel: Path) -> bool:
+    """Bytecode and tool caches, which a render has once its tests ran. A NUL byte is no sign of a binary: UTF-16 is full of them."""
+    return rel.suffix == ".pyc" or not {".hypothesis", ".ruff_cache"}.isdisjoint(rel.parts)
+
+
 def unreadable(rendered: Path) -> list[str]:
-    """What stray() can't look into. A file with a NUL byte is binary (a .pyc), which holds no template text."""
+    """What stray() can't look into, apart from the files known to be binary, which hold no template text."""
     if not rendered.is_dir():
         return [f"{rendered} is not a directory: nothing was checked"]
     files = _files(rendered)
@@ -79,16 +84,20 @@ def unreadable(rendered: Path) -> list[str]:
         return [f"{rendered} holds no files: nothing was checked"]
     out = []
     for p, rel in files:
+        if _binary(rel):
+            continue
         try:
             data = p.read_bytes()
         except OSError as e:
             out.append(f"{rel} can't be read ({e.strerror}), so it was not checked")
             continue
         try:
-            data.decode("utf-8")
+            text = data.decode("utf-8")
         except UnicodeDecodeError:
-            if b"\0" not in data:
-                out.append(f"{rel} is not UTF-8, so it was not checked")
+            text = None
+        # UTF-16 without a byte order mark decodes as UTF-8, with a NUL between the letters that stray() looks for.
+        if text is None or "\0" in text:
+            out.append(f"{rel} is not UTF-8 text, so it was not checked")
     return out
 
 

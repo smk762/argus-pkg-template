@@ -269,8 +269,19 @@ class Checks(unittest.TestCase):
             (Path(d) / "latin.md").write_bytes("caf\u00e9 {{ project_name }}".encode("latin-1"))
             (Path(d) / "module.pyc").write_bytes(b"\xe9\0")  # binary: no template text to miss
             out = main(Path(d))[1]
-            self.assertIn("latin.md is not UTF-8, so it was not checked", out)
+            self.assertIn("latin.md is not UTF-8 text, so it was not checked", out)
             self.assertNotIn("module.pyc", out)
+
+    def test_a_utf_16_file_is_reported_not_taken_for_a_binary(self):
+        """It has a NUL byte in every ASCII letter, which used to pass for a binary with no template text."""
+        with tempfile.TemporaryDirectory() as d:
+            for name, encoding in (("bom.md", "utf-16"), ("no-bom.md", "utf-16-le"), ("wide.md", "utf-32")):
+                (Path(d) / name).write_bytes("# {{ project_name }}\n".encode(encoding))
+            for name in ("module.pyc", ".hypothesis/examples/x", ".ruff_cache/0.15/x"):
+                (Path(d) / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path(d) / name).write_bytes(b"\xe9\0")
+            self.assertEqual(ct.unreadable(Path(d)), [f"{name} is not UTF-8 text, so it was not checked"
+                                                      for name in ("bom.md", "no-bom.md", "wide.md")])
 
     def test_a_file_that_is_not_utf_8_is_a_problem_not_a_crash(self):
         with tempfile.TemporaryDirectory() as d:
