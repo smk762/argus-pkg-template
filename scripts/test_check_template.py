@@ -182,11 +182,13 @@ class Checks(unittest.TestCase):
         tags = ["ghcr.io/o/img:1.1.0", "ghcr.io/o/img:1.1", "ghcr.io/o/img:latest"]
 
         def run(script: str, published: list[str], event: str = "repository_dispatch",
-                ref: str = "") -> tuple[str, list[str]]:
-            """*script* as the runner runs it, with a `git` that lists *refs* and a `docker` that finds a manifest
-            only for *published*. Returns what it wrote to $GITHUB_OUTPUT and the tags it pushed."""
+                ref: str = "", unmerged: str = "none") -> tuple[str, list[str]]:
+            """*script* as the runner runs it, with a `git` that lists *refs* and has every commit but *unmerged* on
+            main, and a `docker` that finds a manifest only for *published*. Returns what it wrote to $GITHUB_OUTPUT and the tags it pushed."""
             with tempfile.TemporaryDirectory() as d:
-                (Path(d) / "git").write_text(f"#!/bin/sh\nprintf '{refs}'\n")
+                (Path(d) / "git").write_text(
+                    f'#!/bin/sh\nif [ "$1" = merge-base ]; then [ "$3 $4" != "{unmerged} origin/main" ]; exit; fi\n'
+                    f"printf '{refs}'\n")
                 (Path(d) / "docker").write_text(
                     f'#!/bin/sh\nif [ "$1" = push ]; then echo "$2" >> {d}/pushed; exit 0; fi\n'
                     f'[ "$1 $2" = "manifest inspect" ] && grep -qxF "$3" {d}/published\n')
@@ -210,6 +212,12 @@ class Checks(unittest.TestCase):
         self.assertEqual(run(choose, ["1.0.0", "1.1.0"])[0], "tag=v1.1.0\nversion=1.1.0\nsha=b2\nfinal=true\n")
         self.assertEqual(run(choose, ["1.0.0", "1.1.0", "1.2.0"])[0], "tag=v1.2.0\nversion=1.2.0\nsha=c1\nfinal=true\n")
         self.assertEqual(run(choose, [])[0], "")
+        # ADR-0014. v1.2.0 has an image, but its commit is not on main.
+        self.assertEqual(run(choose, ["1.1.0", "1.2.0"], unmerged="c1")[0],
+                         "tag=v1.1.0\nversion=1.1.0\nsha=b2\nfinal=true\n")
+        self.assertEqual(run(choose, ["1.1.0"], unmerged="b2")[0], "")  # the annotated tag's commit, not its own id
+        [checkout] = [s for s in jobs["release-tag"]["steps"] if s.get("uses", "").startswith("actions/checkout")]
+        self.assertEqual(checkout["with"]["fetch-depth"], 0)  # the check needs main's history
         self.assertEqual(jobs["release-tag"]["permissions"], {"contents": "read", "packages": "read"})
         # v1.2.0 published while the rebuild of v1.1.0 ran: pushing would move `latest` back onto 1.1.0.
         self.assertEqual(run(push, ["1.0.0", "1.1.0"])[1], tags)
@@ -220,6 +228,33 @@ class Checks(unittest.TestCase):
             self.assertIn(f"final={final}\n", run(choose, [], event="push", ref=ref)[0], ref)
         [meta] = [s for s in jobs["publish-image"]["steps"] if s.get("id") == "meta"]
         self.assertIn("latest=false", meta["with"]["flavor"].split())  # else type=semver adds `latest` by itself
+
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("git"), "needs bash and git")
+    def test_a_tag_that_is_not_on_the_release_branch_publishes_nothing(self):
+        """ADR-0014. The generated package's tests/test_workflows.py runs the same check on more tags."""
+        steps = release_jobs()["build"]["steps"]
+        [gate] = [s for s in steps if "merge-base" in s.get("run", "")]
+        self.assertLess(steps.index(gate), next(i for i, s in enumerate(steps) if "uv build" in s.get("run", "")))
+        with tempfile.TemporaryDirectory() as d:
+            env = {"PATH": os.environ["PATH"], "HOME": d, "GIT_CONFIG_GLOBAL": os.devnull}
+
+            def git(*args: str) -> str:
+                who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+                return subprocess.run(["git", *who, *args], cwd=d, env=env, check=True, capture_output=True,
+                                      text=True).stdout.strip()
+
+            git("init", "-q")
+            commits = {}
+            for branch in ("main", "dev", "unmerged"):  # each one commit ahead of the last
+                git("commit", "-q", "--allow-empty", "-m", branch)
+                commits[branch] = git("rev-parse", "HEAD")
+                git("update-ref", f"refs/remotes/origin/{branch}", "HEAD")
+            for tag, where, publishes in (("v1.0.0", "main", True), ("v1.1.0", "dev", False),
+                                          ("v1.1.0rc1", "dev", True), ("v9.0.0", "unmerged", False),
+                                          ("v9.0.0rc1", "unmerged", False)):
+                done = subprocess.run(["bash", "--norc", "-e", "-c", gate["run"]], cwd=d, capture_output=True, text=True,
+                                      env=env | {"GITHUB_REF_NAME": tag, "GITHUB_SHA": commits[where]})
+                self.assertEqual(done.returncode == 0, publishes, (tag, done.stdout, done.stderr))
 
     def test_a_render_that_was_not_checked_is_a_problem(self):
         def main(rendered: Path) -> tuple[int, str]:
