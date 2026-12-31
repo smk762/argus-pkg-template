@@ -277,8 +277,11 @@ def test_a_backport_does_not_move_latest_back(tmp_path: Path, tag: str, final: s
         ("repository_dispatch", _images(), "", True),
         # v1.2.0 published while the rebuild of v1.1.0 ran: pushing would move `latest` back onto 1.1.0.
         ("repository_dispatch", _images("1.2.0"), "", False),
-        ("repository_dispatch", _images("1.2.0-gpu"), "-gpu", False),
-        ("repository_dispatch", _images("1.0.0"), "", True),  # an older image holds nothing back
+[% if gpu_variant %]        ("repository_dispatch", _images("1.1.0-gpu", "1.2.0-gpu"), "-gpu", False),
+        ("repository_dispatch", _images("1.1.0", "1.1.0-gpu"), "-gpu", True),
+        # v1.1.0 was released before gpu_variant: its Dockerfile ignores GPU=1, so the build is a CPU image.
+        ("repository_dispatch", _images("1.1.0"), "-gpu", False),
+[% endif %]        ("repository_dispatch", _images("1.0.0"), "", True),  # an older image holds nothing back
     ],
 )
 def test_a_dispatch_never_pushes_over_a_newer_published_release(

@@ -335,7 +335,13 @@ jobs:
             | awk -v t="$TAG" 'seen; $0 == t {seen = 1}')
           held=""
           if [ "$GITHUB_EVENT_NAME" = repository_dispatch ]; then
-            # A release newer than $TAG may have published since
+[% if gpu_variant %]            # release-tag looked for the CPU image. A tag from before `gpu_variant` has no -gpu one, and
+            # its Dockerfile ignores GPU=1: this build is a CPU image that would be pushed as latest-gpu.
+            if [ -n "${SUFFIX:-}" ] && ! docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
+              echo "::notice::$TAG has no image at $IMAGE to replace, so none is pushed."
+              exit 0
+            fi
+[% endif %]            # A release newer than $TAG may have published since
             # release-tag chose it, and pushing now would move `latest` and X.Y back onto the
             # older build. Not a `concurrency` group: one keeps a single waiting job, so a
             # third run would cancel a waiting release's image.
