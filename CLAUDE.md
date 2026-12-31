@@ -26,6 +26,7 @@ Each row names what enforces it. An **UNENFORCED** row is a known gap: when one 
 | A rendered workflow actionlint rejects | `render.yml` (actionlint on every render) |
 | `gpu_variant: false` changing a rendered file (an existing package must update to the same bytes) | **UNENFORCED**: render before/after with `--defaults --data-file` and `diff -r` (only `.copier-answers.yml` may differ) |
 | A question with no `default` and no `when:` (it breaks non-interactive scaffolds and prompts on every `copier update`) | `scripts/check_template.py`, which allows only `project_name` and `description` to be asked |
+| A question, task or migration that needs `copier --trust` (it lets the template run code on every machine and runner that renders it) | `scripts/test_check_template.py::test_no_render_needs_copiers_trust` |
 | README's questions table out of step with `copier.yml` | `scripts/check_template.py` |
 | Stock `{{ }}` / `{% %}` in a template file (copied through as literal text) | `scripts/check_template.py --rendered` |
 | A seed CLAUDE.md without the argus-suite block, or linking the suite map on `main` | `scripts/check_template.py --rendered` |
@@ -53,12 +54,13 @@ Each row names what enforces it. An **UNENFORCED** row is a known gap: when one 
 
 - **Test a render before committing.** A broken Jinja expression only surfaces at scaffold time. CI (`render.yml`) renders every flag combination, but a local render is faster:
   ```bash
-  uvx copier copy --trust . /tmp/scaffold-test --data project_name=argus-x --data description="x" --defaults
+  uvx copier copy . /tmp/scaffold-test --data project_name=argus-x --data description="x" --defaults
   ```
   Try it with `has_cli` / `has_server` / `gpu_variant` on and off — those flags gate whole blocks (`[% if has_server %]…[% endif %]`).
+- `uvx ruff@0.15.16 check` lints `scripts/` (config in `ruff.toml`); `render.yml`'s `checks` job runs it.
 - Conditional fields use `when:` in `copier.yml` (e.g. `cli_name` only when `has_cli`). Whitespace in `[% if %]` blocks is load-bearing in rendered output (pyproject/Dockerfile) — match the existing style.
 - The **release** workflow is intentionally a top-level workflow, not a call into `argus-ci`: PyPI trusted publishing can't run inside a reusable workflow.
-- The argus-ci calls in `template/.github/workflows/` pin a release by commit SHA (argus-ci ADR-0014 retired `@v1`). Dependabot doesn't read `.jinja` files, so raise all five here by hand after an argus-ci release; a scaffolded repo's own `dependabot.yml` raises its copy.
+- The argus-ci calls in `template/.github/workflows/` pin a release by commit SHA (argus-ci ADR-0014 retired `@v1`). Dependabot doesn't read `.jinja` files, so raise all five here by hand after an argus-ci release; a scaffolded repo's own `dependabot.yml` raises its copy. The third-party actions in `release.yml.jinja` are pinned the same way and also need raising by hand.
 - When you add a new templated file, no registration is needed — Copier renders everything under `template/`. Just make sure it uses the remapped delimiters.
 
 ## Branches

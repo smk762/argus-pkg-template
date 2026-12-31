@@ -22,9 +22,11 @@ Usage: check_template.py [--rendered DIR ...] [--cortex-adr-template FILE]   (ne
 from __future__ import annotations
 
 import argparse
+import ast
 import re
 import sys
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 
 import yaml
@@ -58,13 +60,43 @@ def _stray_pattern(names: set[str]) -> re.Pattern[str]:
     return re.compile(r"\{%|(?<!\$)\{\{[^{}]*?\b(" + "|".join(sorted(map(re.escape, names))) + r")\b")
 
 
-def stray(rendered: Path, names: set[str] | None = None) -> list[str]:
-    pattern = _stray_pattern(names if names is not None else set(questions()))
+def _files(rendered: Path) -> list[tuple[Path, Path]]:
+    """Each file of the render, with its path inside it."""
     out = []
     for p in sorted(rendered.rglob("*")):
         rel = p.relative_to(rendered)  # an ancestor of `rendered` named .git or .venv must not skip the render
-        if not p.is_file() or ".git" in rel.parts or ".venv" in rel.parts:
+        if p.is_file() and ".git" not in rel.parts and ".venv" not in rel.parts:
+            out.append((p, rel))
+    return out
+
+
+def unreadable(rendered: Path) -> list[str]:
+    """What stray() can't look into. A file with a NUL byte is binary (a .pyc), which holds no template text."""
+    if not rendered.is_dir():
+        return [f"{rendered} is not a directory: nothing was checked"]
+    files = _files(rendered)
+    if not files:
+        return [f"{rendered} holds no files: nothing was checked"]
+    out = []
+    for p, rel in files:
+        try:
+            data = p.read_bytes()
+        except OSError as e:
+            out.append(f"{rel} can't be read ({e.strerror}), so it was not checked")
             continue
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError:
+            if b"\0" not in data:
+                out.append(f"{rel} is not UTF-8, so it was not checked")
+    return out
+
+
+def stray(rendered: Path, names: set[str] | None = None) -> list[str]:
+    """Stock delimiters left in the render. A file it can't read is skipped here: unreadable() reports it."""
+    pattern = _stray_pattern(names if names is not None else set(questions()))
+    out = []
+    for p, rel in _files(rendered):
         try:
             text = p.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
@@ -78,8 +110,8 @@ def stray(rendered: Path, names: set[str] | None = None) -> list[str]:
 def seed(rendered: Path) -> list[str]:
     try:
         text = (rendered / "CLAUDE.md").read_text(encoding="utf-8")
-    except OSError:
-        return ["the render has no CLAUDE.md"]
+    except (OSError, UnicodeDecodeError):
+        return ["the render has no readable CLAUDE.md"]
     out = []
     if "<!-- argus-suite" not in text:
         out.append("the rendered CLAUDE.md lacks the argus-suite block")
@@ -90,11 +122,30 @@ def seed(rendered: Path) -> list[str]:
     return out
 
 
+def _run_on_import(node: ast.AST) -> Iterator[ast.AST]:
+    """The nodes under *node* that importing the module runs: a function's body is not among them."""
+    for child in ast.iter_child_nodes(node):
+        if not isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+            yield child
+            yield from _run_on_import(child)
+
+
+def _settings_calls(tree: ast.Module, method: str) -> list[ast.Call]:
+    """The calls to Hypothesis's ``settings.<method>(...)``, with at least one argument, that an import runs."""
+    return [n for n in _run_on_import(tree) if isinstance(n, ast.Call) and n.args
+            and ast.unparse(n.func) in (f"settings.{method}", f"hypothesis.settings.{method}")]
+
+
+def _reads_env(node: ast.AST, name: str) -> bool:
+    reads = (f"os.environ.get('{name}'", f"os.getenv('{name}'", f"os.environ['{name}'")
+    return any(ast.unparse(n).startswith(reads) for n in ast.walk(node) if isinstance(n, ast.Call | ast.Subscript))
+
+
 def property_tests(rendered: Path) -> list[str]:
     out = []
     try:
         project = tomllib.loads((rendered / "pyproject.toml").read_text(encoding="utf-8")).get("project", {})
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
         project = None
         out.append("the render has no readable pyproject.toml")
     if project is not None:
@@ -103,12 +154,17 @@ def property_tests(rendered: Path) -> list[str]:
             out.append("the rendered pyproject.toml has no `hypothesis` in its `dev` extra")
     try:
         conftest = (rendered / "tests" / "conftest.py").read_text(encoding="utf-8")
-    except OSError:
-        return out + ["the render has no tests/conftest.py"]
+    except (OSError, UnicodeDecodeError):
+        return out + ["the render has no readable tests/conftest.py"]
+    try:
+        tree = ast.parse(conftest)
+    except (SyntaxError, ValueError):
+        return out + ["the rendered tests/conftest.py is not valid Python"]
+    registered = {c.args[0].value for c in _settings_calls(tree, "register_profile") if isinstance(c.args[0], ast.Constant)}
     for profile in ("ci", "dev", "deep"):
-        if not re.search(rf"""register_profile\(\s*["']{profile}["']""", conftest):
+        if profile not in registered:
             out.append(f"the rendered tests/conftest.py doesn't register the `{profile}` Hypothesis profile")
-    if "load_profile(" not in conftest or "HYPOTHESIS_PROFILE" not in conftest:
+    if not any(_reads_env(c.args[0], "HYPOTHESIS_PROFILE") for c in _settings_calls(tree, "load_profile")):
         out.append("the rendered tests/conftest.py doesn't load a Hypothesis profile from HYPOTHESIS_PROFILE")
     return out
 
@@ -116,8 +172,8 @@ def property_tests(rendered: Path) -> list[str]:
 def adr_template_drift(rendered: Path, cortex: str) -> list[str]:
     try:
         ours = (rendered / "docs" / "adr" / "0000-template.md").read_text(encoding="utf-8")
-    except OSError:
-        return ["the render has no docs/adr/0000-template.md"]
+    except (OSError, UnicodeDecodeError):
+        return ["the render has no readable docs/adr/0000-template.md"]
     if " ".join(ours.split()) != " ".join(cortex.split()):
         return [("docs/adr/0000-template.md has drifted from argus-cortex's: copy it into "
                  "template/docs/adr/0000-template.md.jinja, keeping `deciders` and the link's owner templated")]
@@ -140,6 +196,7 @@ def main(argv: list[str] | None = None) -> int:
     for k in sorted(documented - qs.keys()):
         errors.append(f"README.md: the questions table lists `{k}`, which copier.yml doesn't ask")
     for d in a.rendered:
+        errors += unreadable(d)
         errors += [f"stock Jinja delimiter survived the render: {s}" for s in stray(d)]
         errors += seed(d)
         errors += property_tests(d)

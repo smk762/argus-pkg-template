@@ -1,5 +1,7 @@
 """Unit tests for the template checks (stdlib unittest). Run from the repo root:
 ``python -m unittest scripts/test_check_template.py``."""
+import contextlib
+import io
 import os
 import re
 import shutil
@@ -11,6 +13,8 @@ from pathlib import Path
 import yaml
 
 from scripts import check_template as ct
+
+RELEASE = ct.ROOT / "template" / ".github" / "workflows" / "release.yml.jinja"
 
 
 def release_jobs() -> dict:
@@ -25,6 +29,13 @@ class Checks(unittest.TestCase):
         qs = {"project_name": {}, "a": {"default": "x"}, "b": {"when": "[[ x ]]"}, "c": {"type": "str"}}
         self.assertEqual(ct.unanswerable(qs), ["c"])
 
+    def test_no_render_needs_copiers_trust(self):
+        """`--trust` lets a template run its own code. render.yml renders a pull request's copy of this one."""
+        config = yaml.safe_load((ct.ROOT / "copier.yml").read_text())
+        self.assertEqual({"_tasks", "_migrations", "_jinja_extensions"} & config.keys(), set())
+        self.assertNotIn("--trust", (ct.ROOT / ".github" / "workflows" / "render.yml").read_text())
+        self.assertNotRegex((ct.ROOT / "README.md").read_text(), r"copier (copy|update)[^\n]*--trust")
+
     def test_shorthand_questions_become_dicts_that_keep_their_default(self):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "copier.yml"
@@ -33,6 +44,13 @@ class Checks(unittest.TestCase):
         self.assertEqual(qs, {"a": {"default": "my-pkg"}, "b": {"default": False}, "c": {"default": 0},
                               "d": {"default": ["x", "y"]}, "e": {}, "f": {"type": "str"}})
         self.assertEqual(ct.unanswerable(qs), ["e", "f"])
+
+    def test_the_site_slug_drops_only_a_leading_argus(self):
+        expression = ct.questions()["site_slug"]["default"].removeprefix("[[").removesuffix("]]").strip()
+        for name, slug in (("argus-widget", "widget"), ("argus-foo-argus-bar", "foo-argus-bar"),
+                           ("my-argus-x", "my-argus-x"), ("widget", "widget")):
+            # Plain enough to be Python as well as Jinja, so no Jinja is needed here.
+            self.assertEqual(eval(expression, {"project_name": name}), slug)
 
     def test_stray_looks_inside_a_render_that_sits_under_a_git_or_venv_directory(self):
         with tempfile.TemporaryDirectory() as d:
@@ -69,6 +87,20 @@ class Checks(unittest.TestCase):
                 "<!-- argus-suite -->\nx/argus-cortex/blob/dev/SUITE.md\nx/argus-cortex/blob/main/SUITE.md\n")
             self.assertEqual(ct.seed(Path(d)), ["the rendered CLAUDE.md links the suite map on main"])
 
+    def test_the_generated_dockerignore_check_reads_patterns_as_docker_does(self):
+        """Runs the generated package's `_ignored`, whose `*` used to cross `/`."""
+        import fnmatch
+
+        source = (ct.ROOT / "template" / "tests" / "test_image_version.py.jinja").read_text()
+        source = re.sub(r"\[%.*?%\]", "", source)
+        functions = re.findall(r"^def (?:_matches|_ignored)\(.*?(?=^(?:def|@)|\Z)", source, re.MULTILINE | re.DOTALL)
+        scope: dict = {"fnmatch": fnmatch}
+        exec("\n".join(functions), scope)
+        for path, pattern, dropped in (("README.md", "*.md", True), ("docs/x.md", "*.md", False),
+                                       ("docs/x.md", "docs*", True), ("a/b/x.pyc", "**/*.pyc", True),
+                                       ("src/build/x.py", "build", False)):
+            self.assertIs(scope["_ignored"](path, [pattern]), dropped, (path, pattern))
+
     def test_a_render_keeps_the_hypothesis_dependency_and_profiles(self):
         conftest = ('settings.register_profile("ci", derandomize=True)\nsettings.register_profile("dev")\n'
                     'settings.register_profile("deep")\nsettings.load_profile(os.environ.get("HYPOTHESIS_PROFILE"))\n')
@@ -85,12 +117,24 @@ class Checks(unittest.TestCase):
             (Path(d) / "tests" / "conftest.py").write_text(conftest.replace('"deep"', '"long"').replace("load_", "get_"))
             self.assertEqual(len(ct.property_tests(Path(d))), 3)
 
+    def test_only_the_pypi_jobs_can_mint_an_oidc_token(self):
+        text = RELEASE.read_text()
+        self.assertNotIn("id-token", text[:text.index("\njobs:")])  # nothing at workflow level
+        holders = {name for name, job in release_jobs().items() if "id-token" in job.get("permissions", {})}
+        self.assertEqual(holders, {"publish-testpypi", "publish-pypi"})
+
+    def test_every_action_in_the_template_is_pinned_to_a_commit(self):
+        """argus-ci's `actions-pinned` check fails a package on a tag or a branch such as `release/v1`."""
+        for workflow in sorted(RELEASE.parent.glob("*.jinja")):
+            for uses in re.findall(r"uses: (.+)", workflow.read_text()):
+                self.assertRegex(uses, r"@[0-9a-f]{40} # v\d+\.\d+\.\d+$", workflow.name)
+
     def test_the_adr_template_may_differ_from_cortex_only_in_wrapping(self):
         cortex = ("---\ndeciders: [smk762]\n---\n\nAdd a row. See the suite's\n[ADR-0001](https://github.com/smk762/"
                   "argus-cortex/blob/dev/docs/adr/0001-record-architecture-decisions.md) for\nthe rules.\n")
         ours = cortex.replace("for\nthe rules.", "for the\nrules.")
         with tempfile.TemporaryDirectory() as d:
-            self.assertIn("no docs/adr/0000-template.md", ct.adr_template_drift(Path(d), cortex)[0])
+            self.assertIn("no readable docs/adr/0000-template.md", ct.adr_template_drift(Path(d), cortex)[0])
             adr = Path(d) / "docs" / "adr"
             adr.mkdir(parents=True)
             (adr / "0000-template.md").write_text(ours)
@@ -176,6 +220,51 @@ class Checks(unittest.TestCase):
             self.assertIn(f"final={final}\n", run(choose, [], event="push", ref=ref)[0], ref)
         [meta] = [s for s in jobs["publish-image"]["steps"] if s.get("id") == "meta"]
         self.assertIn("latest=false", meta["with"]["flavor"].split())  # else type=semver adds `latest` by itself
+
+    def test_a_render_that_was_not_checked_is_a_problem(self):
+        def main(rendered: Path) -> tuple[int, str]:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                return ct.main(["--rendered", str(rendered)]), out.getvalue()
+
+        with tempfile.TemporaryDirectory() as d:
+            code, out = main(Path(d) / "missing")
+            self.assertEqual(code, 1)
+            self.assertIn("missing is not a directory: nothing was checked", out)
+            self.assertIn("holds no files: nothing was checked", main(Path(d))[1])
+            (Path(d) / "latin.md").write_bytes("caf\u00e9 {{ project_name }}".encode("latin-1"))
+            (Path(d) / "module.pyc").write_bytes(b"\xe9\0")  # binary: no template text to miss
+            out = main(Path(d))[1]
+            self.assertIn("latin.md is not UTF-8, so it was not checked", out)
+            self.assertNotIn("module.pyc", out)
+
+    def test_a_file_that_is_not_utf_8_is_a_problem_not_a_crash(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("CLAUDE.md", "pyproject.toml", "tests/conftest.py", "docs/adr/0000-template.md"):
+                (Path(d) / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path(d) / name).write_bytes(b"# caf\xe9\n")
+            self.assertEqual(ct.seed(Path(d)), ["the render has no readable CLAUDE.md"])
+            self.assertEqual(ct.property_tests(Path(d)), ["the render has no readable pyproject.toml",
+                                                          "the render has no readable tests/conftest.py"])
+            self.assertEqual(ct.adr_template_drift(Path(d), "x"), ["the render has no readable docs/adr/0000-template.md"])
+
+    def test_a_hypothesis_profile_counts_only_when_the_conftest_runs_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "tests").mkdir()
+            (Path(d) / "pyproject.toml").write_text('[project.optional-dependencies]\ndev = ["hypothesis>=6.100"]\n')
+
+            def problems(conftest: str) -> int:
+                (Path(d) / "tests" / "conftest.py").write_text(conftest)
+                return len(ct.property_tests(Path(d)))
+
+            real = "".join(f'settings.register_profile("{p}", deadline=None)\n' for p in ("ci", "dev", "deep"))
+            real += 'settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE") or "dev")\n'
+            self.assertEqual(problems(real), 0)
+            self.assertEqual(problems(real.replace('os.environ.get("HYPOTHESIS_PROFILE")', 'os.environ["HYPOTHESIS_PROFILE"]')), 0)
+            self.assertEqual(problems("".join(f"# {line}\n" for line in real.splitlines())), 4)  # comments
+            self.assertEqual(problems("def unused():\n" + "".join(f"    {line}\n" for line in real.splitlines())), 4)
+            # The variable is named, but the profile loaded doesn't come from it.
+            self.assertEqual(problems(real.replace('os.environ.get("HYPOTHESIS_PROFILE") or ', "") + "# HYPOTHESIS_PROFILE\n"), 1)
+            self.assertEqual(problems("def broken(:\n"), 1)
 
     def test_this_template_passes(self):
         self.assertEqual(ct.unanswerable(ct.questions()), [])

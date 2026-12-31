@@ -44,6 +44,23 @@ uvx copier update
 Copier replays your recorded answers (`.copier-answers.yml`) and merges template
 changes — handy for propagating CI/release/tooling updates across the suite.
 
+## Which version of the template you get
+
+Both commands take the newest commit on `dev`. To scaffold or update from a
+commit you have reviewed, name it:
+
+```bash
+uvx copier copy --vcs-ref <commit> gh:smk762/argus-pkg-template ../argus-newthing
+uvx copier update --vcs-ref <commit>
+```
+
+Copier records the commit it used as `_commit` in `.copier-answers.yml`; commit
+that file.
+
+Never pass `--trust`. It lets a template run its own code on your machine, and
+this one has none to run: no tasks, no migrations, no Jinja extensions. If
+Copier ever asks for `--trust` here, read what `copier.yml` gained first.
+
 ## Questions
 
 | Question            | Default                          | Purpose                                             |
@@ -51,7 +68,7 @@ changes — handy for propagating CI/release/tooling updates across the suite.
 | `project_name`      | —                                | Distribution / pip name (e.g. `argus-widget`).      |
 | `package_name`      | `project_name` with `-`→`_`      | Python import name.                                 |
 | `description`       | —                                | One-liner for pyproject + README.                   |
-| `site_slug`         | `project_name` without `argus-`  | Package page `dragonhound.dev/packages/<slug>/` and docs page: PyPI `Homepage`/`Documentation` and the README badges. |
+| `site_slug`         | `project_name` without a leading `argus-` | Package page `dragonhound.dev/packages/<slug>/` and docs page: PyPI `Homepage`/`Documentation` and the README badges. |
 | `demo_url`          | blank                            | Live demo URL: adds a `Demo` project URL and a README badge when set. |
 | `author`            | `smk762`                         | Author in pyproject and LICENSE.                    |
 | `github_owner`      | `smk762`                         | GitHub owner used in links and the argus-ci workflow calls. |
@@ -134,7 +151,7 @@ a non-root user, a compose file with a `gpu` profile.
 Adopt it in an existing repo:
 
 ```bash
-uvx copier update --trust --data gpu_variant=true
+uvx copier update --data gpu_variant=true
 ```
 
 then resolve any conflicts in `Dockerfile` and `.github/workflows/release.yml`

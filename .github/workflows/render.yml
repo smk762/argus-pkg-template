@@ -20,6 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - run: uvx ruff@0.15.16 check
       - run: uv run --no-project --with pyyaml python -m unittest scripts/test_check_template.py
       - run: uv run --no-project --with pyyaml python scripts/check_template.py
 
@@ -42,7 +43,7 @@ jobs:
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       - name: Render
         run: |
-          uvx copier copy --trust --defaults --vcs-ref HEAD . "$RUNNER_TEMP/out" \
+          uvx copier copy --defaults --vcs-ref HEAD . "$RUNNER_TEMP/out" \
             --data project_name=argus-render-check --data description="Render check" \
             --data has_cli=${{ matrix.has_cli }} --data has_server=${{ matrix.has_server }} \
             --data python_min=${{ matrix.python_min }} --data gpu_variant=${{ matrix.gpu_variant }}
@@ -81,7 +82,7 @@ jobs:
           tpl="$PWD" out="$RUNNER_TEMP/out"
           # Copier resolves template versions by tag; these exist only in this runner's clone.
           git tag v0.0.0-ci-old
-          uvx copier copy --trust --defaults --vcs-ref v0.0.0-ci-old "$tpl" "$out" \
+          uvx copier copy --defaults --vcs-ref v0.0.0-ci-old "$tpl" "$out" \
             --data project_name=argus-render-check --data description="Render check"
           cd "$out"
           git init -q && git add -A && git commit -qm render
@@ -94,7 +95,7 @@ jobs:
           echo '<!-- template change -->' >> template/docs/adr/0000-template.md.jinja
           git commit -qam "Change the ADR files" && git tag v0.0.0-ci-new
           cd "$out"
-          uvx copier update --trust --defaults --vcs-ref v0.0.0-ci-new
+          uvx copier update --defaults --vcs-ref v0.0.0-ci-new
           grep -qxF "$row" docs/adr/README.md || { echo "::error::copier update dropped the repo's index row"; exit 1; }
           ! grep -q 'template change' docs/adr/README.md || { echo "::error::copier update overwrote the repo's ADR index"; exit 1; }
           git diff --quiet HEAD -- docs/adr/0001-ours.md || { echo "::error::copier update changed the repo's ADR"; exit 1; }

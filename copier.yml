@@ -42,7 +42,7 @@ brand_mark:
 site_slug:
   type: str
   help: "Package page slug: https://dragonhound.dev/packages/<slug>/ (PyPI Homepage, README badge)"
-  default: "[[ project_name | replace('argus-', '') ]]"
+  default: "[[ project_name[6:] if project_name.startswith('argus-') else project_name ]]"
 
 demo_url:
   type: str

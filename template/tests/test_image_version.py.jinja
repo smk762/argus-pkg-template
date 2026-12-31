@@ -325,20 +325,20 @@ def test_dockerfile_takes_the_gpu_arg() -> None:
     assert '"$GPU" = "1"' in text, "GPU=1 must choose the gpu extra"
 
 
-[% endif %]def _ignored(path: str, patterns: list[str]) -> bool:
+[% endif %]def _matches(parts: list[str], pattern: list[str]) -> bool:
+    """Docker's rule, part by part: ``*`` stays inside one path part, and only ``**`` spans any number of them."""
+    if not pattern:
+        return not parts
+    if pattern[0] == "**":
+        return any(_matches(parts[i:], pattern[1:]) for i in range(len(parts) + 1))
+    return bool(parts) and fnmatch.fnmatchcase(parts[0], pattern[0]) and _matches(parts[1:], pattern[1:])
+
+
+def _ignored(path: str, patterns: list[str]) -> bool:
     """Whether a ``.dockerignore`` pattern drops ``path`` or one of its parent directories (no ``!`` support)."""
     parts = path.split("/")
-    prefixes = ["/".join(parts[: i + 1]) for i in range(len(parts))]
-    for pattern in patterns:
-        if pattern.startswith("**/"):
-            tail = pattern[3:]
-            if any(fnmatch.fnmatchcase(part, tail) for part in parts) or any(
-                fnmatch.fnmatchcase(p, pattern) or fnmatch.fnmatchcase(p, tail) for p in prefixes
-            ):
-                return True
-        elif any(fnmatch.fnmatchcase(p, pattern) for p in prefixes):
-            return True
-    return False
+    prefixes = [parts[: i + 1] for i in range(len(parts))]
+    return any(_matches(prefix, pattern.rstrip("/").split("/")) for pattern in patterns for prefix in prefixes)
 
 
 def test_dockerignore_drops_no_tracked_file() -> None:
@@ -360,3 +360,12 @@ def test_dockerignore_check_catches_a_dropped_directory() -> None:
     assert _ignored(".github/workflows/release.yml", [".github"])
     assert _ignored("src/pkg/__pycache__/x.pyc", ["**/__pycache__"])
     assert not _ignored("src/pkg/build.py", ["build"])
+
+
+def test_dockerignore_star_stays_in_one_directory() -> None:
+    """``fnmatch``'s ``*`` crosses ``/`` and Docker's doesn't, so ``*.md`` seemed to drop ``docs/x.md``."""
+    assert _ignored("README.md", ["*.md"])
+    assert not _ignored("docs/x.md", ["*.md"])
+    assert all(_ignored("docs/x.md", [pattern]) for pattern in ("docs*", "docs/*.md", "docs/"))
+    assert not _ignored("docs/a/x.md", ["docs/*.md"])
+    assert _ignored("x.md", ["**/*.md"]) and _ignored("docs/a/x.md", ["docs/**/*.md"])
