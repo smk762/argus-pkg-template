@@ -38,6 +38,13 @@ class Checks(unittest.TestCase):
                               "d": {"default": ["x", "y"]}, "e": {}, "f": {"type": "str"}})
         self.assertEqual(ct.unanswerable(qs), ["e", "f"])
 
+    def test_the_site_slug_drops_only_a_leading_argus(self):
+        expression = ct.questions()["site_slug"]["default"].removeprefix("[[").removesuffix("]]").strip()
+        for name, slug in (("argus-widget", "widget"), ("argus-foo-argus-bar", "foo-argus-bar"),
+                           ("my-argus-x", "my-argus-x"), ("widget", "widget")):
+            # Plain enough to be Python as well as Jinja, so no Jinja is needed here.
+            self.assertEqual(eval(expression, {"project_name": name}), slug)
+
     def test_stray_looks_inside_a_render_that_sits_under_a_git_or_venv_directory(self):
         with tempfile.TemporaryDirectory() as d:
             for ancestor in (".git", ".venv"):
@@ -72,6 +79,20 @@ class Checks(unittest.TestCase):
             (Path(d) / "CLAUDE.md").write_text(
                 "<!-- argus-suite -->\nx/argus-cortex/blob/dev/SUITE.md\nx/argus-cortex/blob/main/SUITE.md\n")
             self.assertEqual(ct.seed(Path(d)), ["the rendered CLAUDE.md links the suite map on main"])
+
+    def test_the_generated_dockerignore_check_reads_patterns_as_docker_does(self):
+        """Runs the generated package's `_ignored`, whose `*` used to cross `/`."""
+        import fnmatch
+
+        source = (ct.ROOT / "template" / "tests" / "test_image_version.py.jinja").read_text()
+        source = re.sub(r"\[%.*?%\]", "", source)
+        functions = re.findall(r"^def (?:_matches|_ignored)\(.*?(?=^(?:def|@)|\Z)", source, re.MULTILINE | re.DOTALL)
+        scope: dict = {"fnmatch": fnmatch}
+        exec("\n".join(functions), scope)
+        for path, pattern, dropped in (("README.md", "*.md", True), ("docs/x.md", "*.md", False),
+                                       ("docs/x.md", "docs*", True), ("a/b/x.pyc", "**/*.pyc", True),
+                                       ("src/build/x.py", "build", False)):
+            self.assertIs(scope["_ignored"](path, [pattern]), dropped, (path, pattern))
 
     def test_a_render_keeps_the_hypothesis_dependency_and_profiles(self):
         conftest = ('settings.register_profile("ci", derandomize=True)\nsettings.register_profile("dev")\n'
