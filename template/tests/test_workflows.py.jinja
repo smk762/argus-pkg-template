@@ -145,7 +145,10 @@ def test_a_tag_gets_a_github_release_after_pypi() -> None:
     assert job["needs"] == "publish-pypi"
     assert job["permissions"] == {"contents": "write"}  # write on this job only; the workflow stays read
     run = "\n".join(step.get("run", "") for step in job["steps"])
-    assert "CHANGELOG.md" in run and "gh release create" in run and "gh release edit" in run
+    assert "gh release create" in run and "gh release edit" in run
+    # The notes come from the build job, which fails without a section for the version.
+    downloads = [s["with"]["name"] for s in job["steps"] if "download-artifact" in s.get("uses", "")]
+    assert "release-notes" in downloads and "--notes-file notes.md" in run
     # An existing Release may be a draft someone saved by hand: it is published, with its assets already on it.
     assert run.index("gh release upload") < run.index('gh release edit "$tag" --draft=false')
 
@@ -173,7 +176,7 @@ def test_only_a_job_in_an_environment_can_mint_an_oidc_token() -> None:
 
 def _release_notes(changelog: str, version: str) -> str:
     """The workflow's awk extraction of one version's section, run on *changelog*."""
-    [step] = [s for s in _release_jobs()["github-release"]["steps"] if "awk" in s.get("run", "")]
+    [step] = [s for s in _release_jobs()["build"]["steps"] if "awk" in s.get("run", "")]
     awk = next(line for line in step["run"].splitlines() if "awk" in line).strip().removesuffix("\\").strip()
     program = awk.split("'")[1]
     return subprocess.run(
@@ -186,6 +189,24 @@ def test_branch_rules_calls_the_shared_workflow() -> None:
     workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "branch-rules.yml").read_text())
     uses = workflow["jobs"]["branch-rules"]["uses"]
     assert re.fullmatch(r"[[ github_owner ]]/argus-ci/\.github/workflows/branch-rules\.yml@[0-9a-f]{40}", uses), uses
+
+
+@pytest.mark.skipif(not (shutil.which("bash") and shutil.which("awk")), reason="needs bash and awk")
+@pytest.mark.parametrize(("tag", "publishes"), [("v1.2.0", True), ("v1.1.0", False), ("v1.3.0", False)])
+def test_a_tag_without_a_changelog_section_publishes_nothing(tmp_path: Path, tag: str, publishes: bool) -> None:
+    """The section was looked for in github-release, once the version was on PyPI: too late to tag it again."""
+    steps = _release_jobs()["build"]["steps"]  # every publishing job waits for build
+    [notes] = [i for i, step in enumerate(steps) if "CHANGELOG.md" in step.get("run", "")]
+    assert not {"if", "continue-on-error"} & steps[notes].keys()
+    (tmp_path / "CHANGELOG.md").write_text("## [Unreleased]\n\n## [1.2.0] - 2026-01-02\n\n- New\n\n## [1.1.0]\n\n")
+    done = subprocess.run(
+        ["bash", "--norc", "-e", "-c", steps[notes]["run"]],
+        cwd=tmp_path,
+        env=_env(tmp_path) | {"GITHUB_REF_NAME": tag, "RUNNER_TEMP": str(tmp_path)},
+        capture_output=True,
+        text=True,
+    )
+    assert (done.returncode == 0) is publishes, done.stdout + done.stderr
 
 
 def test_release_notes_are_the_versions_changelog_section() -> None:

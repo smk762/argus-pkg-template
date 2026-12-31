@@ -261,6 +261,24 @@ class Checks(unittest.TestCase):
                                       env=env | {"GITHUB_REF_NAME": tag, "GITHUB_SHA": commits[where]})
                 self.assertEqual(done.returncode == 0, publishes, (tag, done.stdout, done.stderr))
 
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("awk"), "needs bash and awk")
+    def test_a_tag_without_a_changelog_section_fails_before_anything_is_published(self):
+        """github-release looked for the section, after publish-pypi. Every publishing job waits for build."""
+        jobs = release_jobs()
+        found = [(name, s["run"]) for name, job in jobs.items() for s in job["steps"] if "CHANGELOG.md" in s.get("run", "")]
+        self.assertEqual([name for name, _ in found], ["build"])
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "CHANGELOG.md").write_text("## [Unreleased]\n\n## [1.2.0] - 2026-01-02\n\n- New\n\n## [1.1.0]\n\n")
+            for tag, notes in (("v1.2.0", "- New"), ("v1.1.0", None), ("v1.3.0", None)):
+                done = subprocess.run(["bash", "--norc", "-e", "-c", found[0][1]], cwd=d, capture_output=True, text=True,
+                                      env={"PATH": os.environ["PATH"], "GITHUB_REF_NAME": tag, "RUNNER_TEMP": d})
+                self.assertEqual(done.returncode == 0, notes is not None, (tag, done.stdout, done.stderr))
+                if notes:
+                    self.assertEqual((Path(d) / "notes.md").read_text().strip(), notes)
+        # Handed on beside dist/, which publish-pypi uploads whole.
+        artifacts = [s["with"]["name"] for s in jobs["github-release"]["steps"] if "download-artifact" in s.get("uses", "")]
+        self.assertEqual(artifacts, ["dist", "release-notes"])
+
     def test_a_render_that_was_not_checked_is_a_problem(self):
         def main(rendered: Path) -> tuple[int, str]:
             with contextlib.redirect_stdout(io.StringIO()) as out:
