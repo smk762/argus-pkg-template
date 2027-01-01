@@ -152,6 +152,17 @@ class Checks(unittest.TestCase):
             for uses in re.findall(r"uses: (.+)", workflow.read_text()):
                 self.assertRegex(uses, r"@[0-9a-f]{40} # v\d+\.\d+\.\d+$", workflow.name)
 
+    def test_render_yml_pins_the_tools_it_fetches(self):
+        """An unpinned `uvx copier` could change what the `update` job proves with no change to this repo."""
+        text = (ct.ROOT / ".github" / "workflows" / "render.yml").read_text()
+        tools = re.findall(r"^[^#\n]*?\buvx (\S+)", text, re.MULTILINE)
+        self.assertEqual({re.split("[@=]", tool)[0] for tool in tools}, {"copier", "ruff"})
+        for tool in tools:
+            self.assertRegex(tool, r"^[a-z]+(@|==)\d+(\.\d+)+$")
+        images = re.findall(r"docker run .*? (\S+/\S+:\d\S*)", text)
+        self.assertEqual(len(images), 1)
+        self.assertRegex(images[0], r":[\d.]+@sha256:[0-9a-f]{64}$")
+
     def test_the_adr_template_may_differ_from_cortex_only_in_wrapping(self):
         cortex = ("---\ndeciders: [smk762]\n---\n\nAdd a row. See the suite's\n[ADR-0001](https://github.com/smk762/"
                   "argus-cortex/blob/dev/docs/adr/0001-record-architecture-decisions.md) for\nthe rules.\n")

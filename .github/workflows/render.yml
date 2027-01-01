@@ -5,6 +5,8 @@ name: render
 # with and without a server), then lints and tests what it produced and runs actionlint on its workflows.
 # scripts/check_template.py also checks that every question has a default or a `when:`, that the
 # README questions table matches copier.yml, and that no stock `{{ }}` / `{% %}` survives a render.
+# The tools `uvx` and `docker run` fetch are pinned like the actions, but Dependabot doesn't read a `run:`:
+# raise them here by hand.
 
 on:
   pull_request:
@@ -43,7 +45,7 @@ jobs:
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       - name: Render
         run: |
-          uvx copier copy --defaults --vcs-ref HEAD . "$RUNNER_TEMP/out" \
+          uvx copier@9.19.3 copy --defaults --vcs-ref HEAD . "$RUNNER_TEMP/out" \
             --data project_name=argus-render-check --data description="Render check" \
             --data has_cli=${{ matrix.has_cli }} --data has_server=${{ matrix.has_server }} \
             --data python_min=${{ matrix.python_min }} --data gpu_variant=${{ matrix.gpu_variant }}
@@ -61,7 +63,7 @@ jobs:
           make install lint test
       - name: The rendered workflows pass actionlint
         working-directory: ${{ runner.temp }}/out
-        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 -color
 
   update:
     # `copier update` must keep what a repo wrote in docs/adr/: its ADRs, and its index (`_skip_if_exists`).
@@ -82,7 +84,7 @@ jobs:
           tpl="$PWD" out="$RUNNER_TEMP/out"
           # Copier resolves template versions by tag; these exist only in this runner's clone.
           git tag v0.0.0-ci-old
-          uvx copier copy --defaults --vcs-ref v0.0.0-ci-old "$tpl" "$out" \
+          uvx copier@9.19.3 copy --defaults --vcs-ref v0.0.0-ci-old "$tpl" "$out" \
             --data project_name=argus-render-check --data description="Render check"
           cd "$out"
           git init -q && git add -A && git commit -qm render
@@ -95,7 +97,7 @@ jobs:
           echo '<!-- template change -->' >> template/docs/adr/0000-template.md.jinja
           git commit -qam "Change the ADR files" && git tag v0.0.0-ci-new
           cd "$out"
-          uvx copier update --defaults --vcs-ref v0.0.0-ci-new
+          uvx copier@9.19.3 update --defaults --vcs-ref v0.0.0-ci-new
           grep -qxF "$row" docs/adr/README.md || { echo "::error::copier update dropped the repo's index row"; exit 1; }
           ! grep -q 'template change' docs/adr/README.md || { echo "::error::copier update overwrote the repo's ADR index"; exit 1; }
           git diff --quiet HEAD -- docs/adr/0001-ours.md || { echo "::error::copier update changed the repo's ADR"; exit 1; }
