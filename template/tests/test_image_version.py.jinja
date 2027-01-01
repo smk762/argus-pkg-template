@@ -166,9 +166,10 @@ def _on_dispatch(
     published: set[str],
     event: str = "repository_dispatch",
     unmerged: str = "none",
+    refs: str = _REFS,
     **env: str,
 ):
-    """Run a workflow step's *script* as the runner does, with a ``git`` that lists ``_REFS`` and has every commit but
+    """Run a workflow step's *script* as the runner does, with a ``git`` that lists *refs* and has every commit but
     *unmerged* on main, and a ``docker`` that finds a manifest only for the *published* images. Returns what the step wrote to ``$GITHUB_OUTPUT`` and pushed."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
@@ -183,7 +184,7 @@ def _on_dispatch(
     for stub in bin_dir.iterdir():
         stub.chmod(0o755)
     files = {name: tmp_path / name for name in ("refs", "published", "pushed", "output")}
-    files["refs"].write_text(_REFS)
+    files["refs"].write_text(refs)
     files["published"].write_text("".join(f"{image}\n" for image in published))
     files["pushed"].write_text("")
     files["output"].write_text("")
@@ -276,9 +277,11 @@ def test_a_backport_does_not_move_latest_back(tmp_path: Path, tag: str, final: s
         ("repository_dispatch", _images(), "", True),
         # v1.2.0 published while the rebuild of v1.1.0 ran: pushing would move `latest` back onto 1.1.0.
         ("repository_dispatch", _images("1.2.0"), "", False),
-        ("repository_dispatch", _images("1.2.0-gpu"), "-gpu", False),
-        ("repository_dispatch", _images("1.0.0"), "", True),  # an older image holds nothing back
-        ("push", _images("1.2.0"), "", True),  # a tag's own run always pushes
+[% if gpu_variant %]        ("repository_dispatch", _images("1.1.0-gpu", "1.2.0-gpu"), "-gpu", False),
+        ("repository_dispatch", _images("1.1.0", "1.1.0-gpu"), "-gpu", True),
+        # v1.1.0 was released before gpu_variant: its Dockerfile ignores GPU=1, so the build is a CPU image.
+        ("repository_dispatch", _images("1.1.0"), "-gpu", False),
+[% endif %]        ("repository_dispatch", _images("1.0.0"), "", True),  # an older image holds nothing back
     ],
 )
 def test_a_dispatch_never_pushes_over_a_newer_published_release(
@@ -291,6 +294,41 @@ def test_a_dispatch_never_pushes_over_a_newer_published_release(
         script, tmp_path, published, event, TAGS="\n".join(tags), TAG="v1.1.0", IMAGE=tags[0], SUFFIX=suffix
     )
     assert pushed == (tags if pushes else [])
+
+
+@needs_bash
+@pytest.mark.parametrize("suffix", ["", "-gpu"])
+@pytest.mark.parametrize(
+    ("tag", "newer", "held"),
+    [
+        ("v1.2.0", "", []),  # the newest final tag; v1.3.0-rc1 is no reason to hold it back
+        ("v1.1.0", "", ["latest"]),  # v1.2.0 is another line: 1.1 is still this one's
+        ("v1.2.0", "v1.2.1", ["1.2", "latest"]),
+        ("v1.2.0", "v1.20.0", ["latest"]),
+    ],
+)
+def test_a_tags_own_run_leaves_the_moving_tags_with_a_newer_release(
+    tmp_path: Path, tag: str, newer: str, held: list[str], suffix: str
+) -> None:
+    """``final`` is decided before a build that takes minutes, and "Re-run failed jobs" keeps the old answer, so a late
+    push put ``latest`` back on the older release. Its own ``X.Y.Z`` is always pushed."""
+    [script] = [s["run"] for s in _image_steps() if "docker push" in str(s.get("run", ""))]
+    version = tag.removeprefix("v")
+    moving = [version, version.rpartition(".")[0], "latest"]
+    images = {name: f"ghcr.io/owner/img:{name}{suffix}" for name in moving}
+    refs = _REFS + (f"eee1\trefs/tags/{newer}\n" if newer else "")
+    _, pushed = _on_dispatch(
+        script,
+        tmp_path,
+        set(),
+        "push",
+        refs=refs,
+        TAGS="\n".join(images.values()),
+        TAG=tag,
+        IMAGE=images[version],
+        SUFFIX=suffix,
+    )
+    assert pushed == [image for name, image in images.items() if name not in held]
 
 
 @functools.cache

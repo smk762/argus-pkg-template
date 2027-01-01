@@ -33,7 +33,12 @@ In the generated `release.yml`, `release-tag` lists the repo's `vX.Y.Z` tags on 
 `final=true` only when it is the highest of them. `publish-image` sets `flavor: latest=false`, because
 metadata-action's `type=semver` otherwise adds `latest` by itself for any final version.
 
-`tests/test_image_version.py::test_a_backport_does_not_move_latest_back` checks it in the package, and
+That answer is minutes old by the push, and "Re-run failed jobs" reuses it. So on a tag's own run "Push the checked
+image" lists the tags again: with a newer final tag it leaves `latest` alone, and with a newer one in the same line it
+leaves `X.Y` alone. `X.Y.Z` is always pushed.
+
+`tests/test_image_version.py` (`test_a_backport_does_not_move_latest_back` and
+`test_a_tags_own_run_leaves_the_moving_tags_with_a_newer_release`) checks it in the package, and
 `scripts/test_check_template.py` on the template.
 
 ## Consequences
@@ -41,7 +46,7 @@ metadata-action's `type=semver` otherwise adds `latest` by itself for any final 
 - Good: a backport publishes `0.1.5` and `0.1`, and `latest` stays on `0.2.0`.
 - Bad: a newer tag counts even if its release failed. Until that release is fixed or its tag is deleted, an older
   line cannot move `latest`.
-- Gap: `X.Y` is not guarded. `v0.1.4` pushed after `v0.1.5` moves `0.1` back.
+- Good: `v0.1.4` pushed after `v0.1.5` leaves `0.1` on `0.1.5`.
 
 ## When to revisit
 
@@ -49,5 +54,5 @@ Not recorded.
 
 ## Sources
 
-- ai-code-auditor `pack-argus-pkg-template-11069be71e`.
+- ai-code-auditor `pack-argus-pkg-template-11069be71e`, `pack-argus-pkg-template-0456e712f0`.
 - docker/metadata-action v6.2.0, `src/meta.ts` (`latest=auto` for `type=semver`).

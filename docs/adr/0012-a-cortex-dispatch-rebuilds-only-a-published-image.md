@@ -46,6 +46,8 @@ In the generated `release.yml`:
 - A dispatch replaces an image; a tag's first image comes only from the tag's own run, behind `test-install`.
 - On a dispatch, "Push the checked image" first lists the final tags newer than its own. If one has an image
   (with the `-gpu` suffix for that variant), it pushes nothing.
+- With `gpu_variant`, a dispatch pushes the `-gpu` image only over an existing one. A tag from before the option has
+  none, and its Dockerfile ignores `GPU=1`: the build is a CPU image that would have become `latest-gpu`.
 - The generated `tests/test_image_version.py` runs both steps' scripts against a stub `git` and `docker`.
   `scripts/test_check_template.py` does the same on the template.
 
@@ -57,7 +59,8 @@ In the generated `release.yml`:
   image" and skips the rebuild with notices only.
 - Gap: a release that publishes between the last check and the end of the push, a few seconds, can still be
   overwritten.
-- Gap: with `gpu_variant`, `release-tag` looks for the CPU image only.
+- Bad: with `gpu_variant`, `release-tag` looks for the CPU image only. A tag with no `-gpu` image is still built
+  with `GPU=1`, and the build is thrown away.
 - Not run end to end on GitHub.
 
 ## When to revisit
@@ -67,6 +70,6 @@ should have made.
 
 ## Sources
 
-- ai-code-auditor `pack-argus-pkg-template-8dc8f10c65`.
+- ai-code-auditor `pack-argus-pkg-template-8dc8f10c65`, `pack-argus-pkg-template-dbc414d4bc`.
 - `template/.github/workflows/release.yml.jinja`, the `release-tag` job and the "Push the checked image" step.
 - [ADR-0004](0004-rebuild-the-image-when-argus-cortex-releases.md).
