@@ -27,20 +27,33 @@ def _requires_python() -> SpecifierSet:
 
 
 def _python_versions(node: object) -> list[str]:
-    """Every ``python-version`` (scalar or matrix list) and ``python-versions`` (JSON list string) value."""
+    """Every ``python-version`` (scalar or matrix list) and ``python-versions`` (JSON list string) value.
+
+    Each must be quoted: YAML and JSON read a bare 3.10 as the number 3.1, and so does GitHub."""
     found: list[str] = []
     if isinstance(node, dict):
         for key, value in node.items():
-            if key == "python-version":
-                found += [str(v) for v in value] if isinstance(value, list) else [str(value)]
-            elif key == "python-versions":
-                found += [str(v) for v in (json.loads(value) if isinstance(value, str) else value)]
+            if key in ("python-version", "python-versions"):
+                if key == "python-versions" and isinstance(value, str):
+                    value = json.loads(value)
+                versions = value if isinstance(value, list) else [value]
+                bare = [v for v in versions if not isinstance(v, str)]
+                assert not bare, f'{key}: quote the version, as in "3.10": it was read as {bare}'
+                found += versions
             else:
                 found += _python_versions(value)
     elif isinstance(node, list):
         for item in node:
             found += _python_versions(item)
     return found
+
+
+def test_an_unquoted_python_version_is_rejected() -> None:
+    """A bare 3.10 became "3.1": outside ``requires-python``, with nothing to say why."""
+    for bare in ("python-version: 3.10", "python-version: ['3.12', 3.10]", "python-versions: '[3.10]'"):
+        with pytest.raises(AssertionError, match="quote the version"):
+            _python_versions(yaml.safe_load(bare))
+    assert _python_versions(yaml.safe_load("python-version: '3.10'")) == ["3.10"]
 
 
 def test_workflows_found() -> None:

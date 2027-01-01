@@ -70,8 +70,13 @@ def _files(rendered: Path) -> list[tuple[Path, Path]]:
     return out
 
 
+def _binary(rel: Path) -> bool:
+    """Bytecode and tool caches, which a render has once its tests ran. A NUL byte is no sign of a binary: UTF-16 is full of them."""
+    return rel.suffix == ".pyc" or not {".hypothesis", ".ruff_cache"}.isdisjoint(rel.parts)
+
+
 def unreadable(rendered: Path) -> list[str]:
-    """What stray() can't look into. A file with a NUL byte is binary (a .pyc), which holds no template text."""
+    """What stray() can't look into, apart from the files known to be binary, which hold no template text."""
     if not rendered.is_dir():
         return [f"{rendered} is not a directory: nothing was checked"]
     files = _files(rendered)
@@ -79,16 +84,20 @@ def unreadable(rendered: Path) -> list[str]:
         return [f"{rendered} holds no files: nothing was checked"]
     out = []
     for p, rel in files:
+        if _binary(rel):
+            continue
         try:
             data = p.read_bytes()
         except OSError as e:
             out.append(f"{rel} can't be read ({e.strerror}), so it was not checked")
             continue
         try:
-            data.decode("utf-8")
+            text = data.decode("utf-8")
         except UnicodeDecodeError:
-            if b"\0" not in data:
-                out.append(f"{rel} is not UTF-8, so it was not checked")
+            text = None
+        # UTF-16 without a byte order mark decodes as UTF-8, with a NUL between the letters that stray() looks for.
+        if text is None or "\0" in text:
+            out.append(f"{rel} is not UTF-8 text, so it was not checked")
     return out
 
 
@@ -123,17 +132,47 @@ def seed(rendered: Path) -> list[str]:
 
 
 def _run_on_import(node: ast.AST) -> Iterator[ast.AST]:
-    """The nodes under *node* that importing the module runs: a function's body is not among them."""
-    for child in ast.iter_child_nodes(node):
-        if not isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
-            yield child
-            yield from _run_on_import(child)
+    """The nodes under *node* that importing the module runs. Of a function that is its decorators and defaults, not
+    its body (nor its annotations, which `from __future__ import annotations` and Python 3.14 leave unevaluated)."""
+    children = ast.iter_child_nodes(node)
+    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+        defaults = [d for d in (*node.args.defaults, *node.args.kw_defaults) if d is not None]
+        children = iter([*getattr(node, "decorator_list", []), *defaults])
+    for child in children:
+        yield child
+        yield from _run_on_import(child)
 
 
-def _settings_calls(tree: ast.Module, method: str) -> list[ast.Call]:
-    """The calls to Hypothesis's ``settings.<method>(...)``, with at least one argument, that an import runs."""
-    return [n for n in _run_on_import(tree) if isinstance(n, ast.Call) and n.args
-            and ast.unparse(n.func) in (f"settings.{method}", f"hypothesis.settings.{method}")]
+def _profile_names(tree: ast.Module, method: str) -> list[ast.expr]:
+    """The ``name`` argument, by position or keyword, of each ``settings.<method>(...)`` call that an import runs."""
+    calls = [n for n in _run_on_import(tree) if isinstance(n, ast.Call)
+             and ast.unparse(n.func) in (f"settings.{method}", f"hypothesis.settings.{method}")]
+    return [name for c in calls for name in (*c.args[:1], *(k.value for k in c.keywords if k.arg == "name"))]
+
+
+def _strings(node: ast.expr, tree: ast.Module) -> set[str]:
+    """The strings *node* may stand for: those in it, and in what an import assigns to, or loops over for, its names."""
+    bound: dict[str, list[ast.expr]] = {}
+    for n in _run_on_import(tree):
+        if isinstance(n, ast.Assign):
+            targets, value = n.targets, n.value
+        elif isinstance(n, ast.AnnAssign) and n.value is not None:
+            targets, value = [n.target], n.value
+        elif isinstance(n, ast.For | ast.comprehension):
+            targets, value = [n.target], n.iter
+        else:
+            continue
+        for name in (t.id for target in targets for t in ast.walk(target) if isinstance(t, ast.Name)):
+            bound.setdefault(name, []).append(value)
+    found, seen, todo = set(), set(), [node]
+    while todo:
+        for n in ast.walk(todo.pop()):
+            if isinstance(n, ast.Constant) and isinstance(n.value, str):
+                found.add(n.value)
+            elif isinstance(n, ast.Name) and n.id not in seen:
+                seen.add(n.id)
+                todo += bound.get(n.id, [])
+    return found
 
 
 def _reads_env(node: ast.AST, name: str) -> bool:
@@ -160,11 +199,11 @@ def property_tests(rendered: Path) -> list[str]:
         tree = ast.parse(conftest)
     except (SyntaxError, ValueError):
         return out + ["the rendered tests/conftest.py is not valid Python"]
-    registered = {c.args[0].value for c in _settings_calls(tree, "register_profile") if isinstance(c.args[0], ast.Constant)}
+    registered = {s for n in _profile_names(tree, "register_profile") for s in _strings(n, tree)}
     for profile in ("ci", "dev", "deep"):
         if profile not in registered:
             out.append(f"the rendered tests/conftest.py doesn't register the `{profile}` Hypothesis profile")
-    if not any(_reads_env(c.args[0], "HYPOTHESIS_PROFILE") for c in _settings_calls(tree, "load_profile")):
+    if not any(_reads_env(n, "HYPOTHESIS_PROFILE") for n in _profile_names(tree, "load_profile")):
         out.append("the rendered tests/conftest.py doesn't load a Hypothesis profile from HYPOTHESIS_PROFILE")
     return out
 

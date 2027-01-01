@@ -4,6 +4,7 @@ import contextlib
 import io
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import tempfile
@@ -22,6 +23,17 @@ def release_jobs() -> dict:
     both arms of an ``[% if %]``. Good for what no tag touches, such as a job's ``needs`` and ``if``."""
     text = (ct.ROOT / "template" / ".github" / "workflows" / "release.yml.jinja").read_text()
     return yaml.safe_load(re.sub(r"\[\[.*?\]\]", "0", re.sub(r"\[%.*?%\]", "", text)))["jobs"]
+
+
+def template_functions(test_file: str, *names: str, imports: str) -> dict:
+    """The functions *names* of a generated package's ``tests/`` file, loaded without a render and without the file's
+    own imports (pytest, hypothesis), which this repo's checks don't install."""
+    source = re.sub(r"\[%.*?%\]", "", (ct.ROOT / "template" / "tests" / test_file).read_text())
+    functions = re.findall(rf"^def (?:{'|'.join(names)})\(.*?(?=^(?:def|@)|\Z)", source, re.MULTILINE | re.DOTALL)
+    with tempfile.TemporaryDirectory() as d:
+        module = Path(d) / "functions.py"
+        module.write_text("\n".join([imports, *functions]))
+        return runpy.run_path(str(module))
 
 
 class Checks(unittest.TestCase):
@@ -51,6 +63,14 @@ class Checks(unittest.TestCase):
                            ("my-argus-x", "my-argus-x"), ("widget", "widget")):
             # Plain enough to be Python as well as Jinja, so no Jinja is needed here.
             self.assertEqual(eval(expression, {"project_name": name}), slug)
+
+    def test_the_live_demo_badge_escapes_its_host_for_shields_io(self):
+        """shields.io splits label-message-colour on `-` and reads `_` as a space; doubled, each is itself."""
+        [filters] = re.findall(r"badge/live_demo-\[\[ demo_url (.*?) \]\]-", (ct.ROOT / "template" / "README.md.jinja").read_text())
+        message = "https://my-demo_1.example.dev/"
+        for old, new in re.findall(r"\| replace\('(.*?)', '(.*?)'\)", filters):
+            message = message.replace(old, new)
+        self.assertEqual(message, "my--demo__1.example.dev")
 
     def test_stray_looks_inside_a_render_that_sits_under_a_git_or_venv_directory(self):
         with tempfile.TemporaryDirectory() as d:
@@ -89,17 +109,20 @@ class Checks(unittest.TestCase):
 
     def test_the_generated_dockerignore_check_reads_patterns_as_docker_does(self):
         """Runs the generated package's `_ignored`, whose `*` used to cross `/`."""
-        import fnmatch
-
-        source = (ct.ROOT / "template" / "tests" / "test_image_version.py.jinja").read_text()
-        source = re.sub(r"\[%.*?%\]", "", source)
-        functions = re.findall(r"^def (?:_matches|_ignored)\(.*?(?=^(?:def|@)|\Z)", source, re.MULTILINE | re.DOTALL)
-        scope: dict = {"fnmatch": fnmatch}
-        exec("\n".join(functions), scope)
+        ignored = template_functions("test_image_version.py.jinja", "_matches", "_ignored", imports="import fnmatch")["_ignored"]
         for path, pattern, dropped in (("README.md", "*.md", True), ("docs/x.md", "*.md", False),
                                        ("docs/x.md", "docs*", True), ("a/b/x.pyc", "**/*.pyc", True),
                                        ("src/build/x.py", "build", False)):
-            self.assertIs(scope["_ignored"](path, [pattern]), dropped, (path, pattern))
+            self.assertIs(ignored(path, [pattern]), dropped, (path, pattern))
+
+    def test_the_generated_python_version_check_rejects_an_unquoted_version(self):
+        """YAML reads a bare 3.10 as 3.1, which the check then called outside `requires-python`."""
+        versions = template_functions("test_workflows.py.jinja", "_python_versions", imports="import json")["_python_versions"]
+        for bare in ("python-version: 3.10", "python-version: ['3.12', 3.10]", "python-versions: '[3.10]'"):
+            with self.assertRaisesRegex(AssertionError, "quote the version"):
+                versions(yaml.safe_load(bare))
+        quoted = "a: {python-version: '3.10'}\nb: {python-version: ['3.11']}\nc: {python-versions: '[\"3.12\"]'}"
+        self.assertEqual(versions(yaml.safe_load(quoted)), ["3.10", "3.11", "3.12"])
 
     def test_a_render_keeps_the_hypothesis_dependency_and_profiles(self):
         conftest = ('settings.register_profile("ci", derandomize=True)\nsettings.register_profile("dev")\n'
@@ -269,8 +292,19 @@ class Checks(unittest.TestCase):
             (Path(d) / "latin.md").write_bytes("caf\u00e9 {{ project_name }}".encode("latin-1"))
             (Path(d) / "module.pyc").write_bytes(b"\xe9\0")  # binary: no template text to miss
             out = main(Path(d))[1]
-            self.assertIn("latin.md is not UTF-8, so it was not checked", out)
+            self.assertIn("latin.md is not UTF-8 text, so it was not checked", out)
             self.assertNotIn("module.pyc", out)
+
+    def test_a_utf_16_file_is_reported_not_taken_for_a_binary(self):
+        """It has a NUL byte in every ASCII letter, which used to pass for a binary with no template text."""
+        with tempfile.TemporaryDirectory() as d:
+            for name, encoding in (("bom.md", "utf-16"), ("no-bom.md", "utf-16-le"), ("wide.md", "utf-32")):
+                (Path(d) / name).write_bytes("# {{ project_name }}\n".encode(encoding))
+            for name in ("module.pyc", ".hypothesis/examples/x", ".ruff_cache/0.15/x"):
+                (Path(d) / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path(d) / name).write_bytes(b"\xe9\0")
+            self.assertEqual(ct.unreadable(Path(d)), [f"{name} is not UTF-8 text, so it was not checked"
+                                                      for name in ("bom.md", "no-bom.md", "wide.md")])
 
     def test_a_file_that_is_not_utf_8_is_a_problem_not_a_crash(self):
         with tempfile.TemporaryDirectory() as d:
@@ -300,6 +334,25 @@ class Checks(unittest.TestCase):
             # The variable is named, but the profile loaded doesn't come from it.
             self.assertEqual(problems(real.replace('os.environ.get("HYPOTHESIS_PROFILE") or ', "") + "# HYPOTHESIS_PROFILE\n"), 1)
             self.assertEqual(problems("def broken(:\n"), 1)
+            # A name that comes from a constant or a loop over literals.
+            load = real.splitlines()[-1]
+            table = 'PROFILES: dict = {"ci": {"derandomize": True}, "dev": {}, "deep": {}}\n'
+            for registers in ('for name in ("ci", "dev", "deep"):\n    settings.register_profile(name)\n',
+                              table + "for name, options in PROFILES.items():\n    settings.register_profile(name, **options)\n",
+                              table + "[settings.register_profile(name) for name in PROFILES]\n",
+                              real.replace(load, "").replace('"ci"', "CI") + 'CI = "ci"\n'):
+                self.assertEqual(problems(registers + load), 0, registers)
+                self.assertEqual(problems(registers.replace('"deep"', '"long"') + load), 1, registers)
+            self.assertEqual(problems('for name in ("ci", "dev"):\n    settings.register_profile(name)\nOTHER = "deep"\n' + load), 1)
+            by_keyword = real.replace("profile(", "profile(name=")
+            self.assertEqual(problems(by_keyword), 0)
+            self.assertEqual(problems(by_keyword.replace("name=", "parent=")), 4)
+            # Importing the module runs a function's decorators and defaults, though not its body.
+            ci = 'settings.register_profile("ci", deadline=None)'
+            for runs in (f"def f(x={ci}): ...", f"def f(*, y, x={ci}): ...", f"f = lambda x={ci}: x",
+                         f"@wrap({ci})\ndef f(): ...", f"@wrap({ci})\nasync def f(): ..."):
+                self.assertEqual(problems(real.replace(ci, runs)), 0, runs)
+            self.assertEqual(problems(real.replace(ci, f"f = lambda: {ci}")), 1)
 
     def test_this_template_passes(self):
         self.assertEqual(ct.unanswerable(ct.questions()), [])
