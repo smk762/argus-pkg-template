@@ -407,6 +407,26 @@ class Checks(unittest.TestCase):
                          f"@wrap({ci})\ndef f(): ...", f"@wrap({ci})\nasync def f(): ..."):
                 self.assertEqual(problems(real.replace(ci, runs)), 0, runs)
             self.assertEqual(problems(real.replace(ci, f"f = lambda: {ci}")), 1)
+            # Augmented, walrus, with-as, and subscript/attribute assignments at import time.
+            for registers in (
+                'names = ["ci", "dev"]\nnames += ["deep"]\nfor name in names:\n    settings.register_profile(name)\n',
+                'if (name := "deep"):\n    settings.register_profile("ci")\n    settings.register_profile("dev")\n    settings.register_profile(name)\n',
+                'with ctx("deep") as name:\n    settings.register_profile("ci")\n    settings.register_profile("dev")\n    settings.register_profile(name)\n',
+                'profiles = {"ci": {}, "dev": {}}\nprofiles["deep"] = {}\nfor name in profiles:\n    settings.register_profile(name)\n',
+                'cfg.name = "deep"\nsettings.register_profile("ci")\nsettings.register_profile("dev")\nsettings.register_profile(cfg.name)\n',
+            ):
+                self.assertEqual(problems(registers + load), 0, registers)
+            # Tuple/list unpacking binds matching-length elements pairwise rather than to the whole RHS.
+            self.assertEqual(
+                problems('a, b = ("ci", "deep")\nsettings.register_profile(a)\nsettings.register_profile("dev")\n' + load),
+                1,
+            )
+            self.assertEqual(
+                problems(
+                    'for name, desc in [("ci", "deep"), ("dev", "other")]:\n    settings.register_profile(name)\n' + load
+                ),
+                1,
+            )
 
     def test_this_template_passes(self):
         self.assertEqual(ct.unanswerable(ct.questions()), [])

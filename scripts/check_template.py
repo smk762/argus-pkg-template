@@ -151,20 +151,55 @@ def _profile_names(tree: ast.Module, method: str) -> list[ast.expr]:
     return [name for c in calls for name in (*c.args[:1], *(k.value for k in c.keywords if k.arg == "name"))]
 
 
+def _bind(target: ast.AST, value: ast.expr, bound: dict[str, list[ast.expr]]) -> None:
+    if isinstance(target, ast.Name):
+        bound.setdefault(target.id, []).append(value)
+    elif isinstance(target, ast.Subscript):
+        _bind(target.value, value, bound)
+        _bind(target.value, target.slice, bound)
+    elif isinstance(target, ast.Attribute):
+        _bind(target.value, value, bound)
+    elif isinstance(target, ast.Tuple | ast.List):
+        if (
+            isinstance(value, ast.Tuple | ast.List)
+            and len(target.elts) == len(value.elts)
+            and not any(isinstance(e, ast.Starred) for e in (*target.elts, *value.elts))
+        ):
+            for t, v in zip(target.elts, value.elts, strict=True):
+                _bind(t, v, bound)
+            return
+        for elt in target.elts:
+            _bind(elt, value, bound)
+    elif isinstance(target, ast.Starred):
+        _bind(target.value, value, bound)
+
+
 def _strings(node: ast.expr, tree: ast.Module) -> set[str]:
     """The strings *node* may stand for: those in it, and in what an import assigns to, or loops over for, its names."""
     bound: dict[str, list[ast.expr]] = {}
     for n in _run_on_import(tree):
         if isinstance(n, ast.Assign):
             targets, value = n.targets, n.value
-        elif isinstance(n, ast.AnnAssign) and n.value is not None:
+        elif (isinstance(n, ast.AnnAssign) and n.value is not None) or isinstance(n, ast.AugAssign | ast.NamedExpr):
             targets, value = [n.target], n.value
+        elif isinstance(n, ast.withitem) and n.optional_vars is not None:
+            targets, value = [n.optional_vars], n.context_expr
         elif isinstance(n, ast.For | ast.comprehension):
-            targets, value = [n.target], n.iter
+            if isinstance(n.iter, ast.Tuple | ast.List | ast.Set):
+                for elem in n.iter.elts:
+                    if isinstance(elem, ast.Starred):
+                        for t in ast.walk(n.target):
+                            if isinstance(t, ast.Name):
+                                bound.setdefault(t.id, []).append(elem.value)
+                    else:
+                        _bind(n.target, elem, bound)
+            else:
+                _bind(n.target, n.iter, bound)
+            continue
         else:
             continue
-        for name in (t.id for target in targets for t in ast.walk(target) if isinstance(t, ast.Name)):
-            bound.setdefault(name, []).append(value)
+        for target in targets:
+            _bind(target, value, bound)
     found, seen, todo = set(), set(), [node]
     while todo:
         for n in ast.walk(todo.pop()):
