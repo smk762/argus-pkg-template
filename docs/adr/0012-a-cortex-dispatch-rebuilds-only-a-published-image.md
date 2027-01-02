@@ -24,7 +24,8 @@ stands.
 
 - An image must not be published for a tag whose build or install test failed or has not finished
   (ai-code-auditor `pack-argus-pkg-template-8dc8f10c65`).
-- A rebuild must not move `latest` or `X.Y` back past a newer release (the same pack).
+- A rebuild must not move `latest` or `X.Y` back past a newer release that has already published before the push
+  begins (the same pack).
 - A release's own image must never be the one that is dropped.
 
 ## Considered options
@@ -46,6 +47,10 @@ In the generated `release.yml`:
 - A dispatch replaces an image; a tag's first image comes only from the tag's own run, behind `test-install`.
 - On a dispatch, "Push the checked image" first lists the final tags newer than its own. If one has an image
   (with the `-gpu` suffix for that variant), it pushes nothing.
+- Residual risk (accepted): OCI/GHCR tag pushes are not atomic compare-and-swap, so a release that publishes in the
+  few-second window between the pre-push manifest check and `docker push` completing can still have `latest` or `X.Y`
+  overwritten. Closing that window without a `concurrency` group (rejected above) or registry-side CAS is not possible;
+  if it happens, re-running the newer release's `publish-image` job restores `latest` and `X.Y`.
 - With `gpu_variant`, a dispatch pushes the `-gpu` image only over an existing one. A tag from before the option has
   none, and its Dockerfile ignores `GPU=1`: the build is a CPU image that would have become `latest-gpu`.
 - The generated `tests/test_image_version.py` runs both steps' scripts against a stub `git` and `docker`.
@@ -57,8 +62,8 @@ In the generated `release.yml`:
 - Bad: a release whose image job failed is not healed by the next dispatch. Re-run its image job.
 - Bad: the registry answers the same for a missing tag and a refused login, so a login fault reads as "no published
   image" and skips the rebuild with notices only.
-- Gap: a release that publishes between the last check and the end of the push, a few seconds, can still be
-  overwritten.
+- Gap (accepted): a release that publishes in the few-second window between the last check and the end of the push
+  can still have `latest` or `X.Y` overwritten; re-run the newer release's `publish-image` job to restore them.
 - Bad: with `gpu_variant`, `release-tag` looks for the CPU image only. A tag with no `-gpu` image is still built
   with `GPU=1`, and the build is thrown away.
 - Not run end to end on GitHub.
