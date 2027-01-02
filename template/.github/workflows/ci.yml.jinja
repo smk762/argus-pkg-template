@@ -18,7 +18,7 @@ jobs:
     uses: [[ github_owner ]]/argus-ci/.github/workflows/python-ci.yml@0c81df89e7b32c9f5f852e0219a509ff81d7998f # v1.6.0
     with:
       # python_min and the next minor, as in release.yml (tests/test_workflows.py checks
-      # every version here satisfies requires-python; argus-ci's default is 3.11 + 3.12).
+      # every version here satisfies requires-python; argus-ci's default is 3.12 + 3.13).
 [% set py_minor = python_min.split('.')[1] | int %]      python-versions: '["[[ python_min ]]", "3.[[ py_minor + 1 ]]"]'
 [% if ruff_pin %]      ruff-version: "[[ ruff_pin ]]"
 [% endif %]      test-extras: "[[ test_extras ]]"

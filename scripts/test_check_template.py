@@ -146,6 +146,26 @@ class Checks(unittest.TestCase):
         holders = {name for name, job in release_jobs().items() if "id-token" in job.get("permissions", {})}
         self.assertEqual(holders, {"publish-testpypi", "publish-pypi"})
 
+    def test_python_min_defaults_to_312_and_drops_311(self):
+        q = yaml.safe_load((ct.ROOT / "copier.yml").read_text())["python_min"]
+        self.assertEqual(q["default"], "3.12")
+        self.assertEqual(q["choices"], ["3.12", "3.13"])
+        matrix = (ct.ROOT / ".github" / "workflows" / "render.yml").read_text()
+        self.assertIn('python_min: ["3.12", "3.13"]', matrix)
+        self.assertNotIn("3.11", matrix)
+
+    def test_the_image_builds_on_313_whatever_python_min(self):
+        text = (ct.ROOT / "template" / "Dockerfile.jinja").read_text()
+        self.assertRegex(text, r"(?m)^FROM python:3\.13-slim\s*$")
+        self.assertNotIn("python_min", text)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self.assertEqual(ct.image_python(root), ["the render has no readable Dockerfile"])
+            (root / "Dockerfile").write_text("FROM python:3.12-slim\n")
+            self.assertEqual(len(ct.image_python(root)), 1)
+            (root / "Dockerfile").write_text("FROM python:3.13-slim\n")
+            self.assertEqual(ct.image_python(root), [])
+
     def test_every_action_in_the_template_is_pinned_to_a_commit(self):
         """argus-ci's `actions-pinned` check fails a package on a tag or a branch such as `release/v1`."""
         for workflow in sorted(RELEASE.parent.glob("*.jinja")):
