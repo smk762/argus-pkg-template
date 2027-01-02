@@ -396,6 +396,17 @@ class Checks(unittest.TestCase):
                 'cfg.name = "deep"\nsettings.register_profile("ci")\nsettings.register_profile("dev")\nsettings.register_profile(cfg.name)\n',
             ):
                 self.assertEqual(problems(registers + load), 0, registers)
+            # Tuple/list unpacking binds matching-length elements pairwise rather than to the whole RHS.
+            self.assertEqual(
+                problems('a, b = ("ci", "deep")\nsettings.register_profile(a)\nsettings.register_profile("dev")\n' + load),
+                1,
+            )
+            self.assertEqual(
+                problems(
+                    'for name, desc in [("ci", "deep"), ("dev", "other")]:\n    settings.register_profile(name)\n' + load
+                ),
+                1,
+            )
 
     def test_this_template_passes(self):
         self.assertEqual(ct.unanswerable(ct.questions()), [])

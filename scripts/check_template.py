@@ -159,6 +159,14 @@ def _bind(target: ast.AST, value: ast.expr, bound: dict[str, list[ast.expr]]) ->
     elif isinstance(target, ast.Attribute):
         _bind(target.value, value, bound)
     elif isinstance(target, ast.Tuple | ast.List):
+        if (
+            isinstance(value, ast.Tuple | ast.List)
+            and len(target.elts) == len(value.elts)
+            and not any(isinstance(e, ast.Starred) for e in (*target.elts, *value.elts))
+        ):
+            for t, v in zip(target.elts, value.elts, strict=True):
+                _bind(t, v, bound)
+            return
         for elt in target.elts:
             _bind(elt, value, bound)
     elif isinstance(target, ast.Starred):
@@ -176,7 +184,17 @@ def _strings(node: ast.expr, tree: ast.Module) -> set[str]:
         elif isinstance(n, ast.withitem) and n.optional_vars is not None:
             targets, value = [n.optional_vars], n.context_expr
         elif isinstance(n, ast.For | ast.comprehension):
-            targets, value = [n.target], n.iter
+            if isinstance(n.iter, ast.Tuple | ast.List | ast.Set):
+                for elem in n.iter.elts:
+                    if isinstance(elem, ast.Starred):
+                        for t in ast.walk(n.target):
+                            if isinstance(t, ast.Name):
+                                bound.setdefault(t.id, []).append(elem.value)
+                    else:
+                        _bind(n.target, elem, bound)
+            else:
+                _bind(n.target, n.iter, bound)
+            continue
         else:
             continue
         for target in targets:
