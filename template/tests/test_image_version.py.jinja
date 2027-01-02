@@ -240,8 +240,9 @@ def _on_dispatch(
 @pytest.mark.parametrize(
     ("published", "rebuilt"),
     [
-        # v1.2.0 is tagged, but its release failed or is still running: it has no image to replace.
-        (_images("1.0.0", "1.1.0"), {"tag": "v1.1.0", "version": "1.1.0", "sha": "bbb2", "final": "true"}),
+        # v1.2.0 is tagged, but its release failed or is still running: it has no image to replace,
+        # and rebuilding v1.1.0 does not move `latest` since v1.1.0 is not the newest final tag.
+        (_images("1.0.0", "1.1.0"), {"tag": "v1.1.0", "version": "1.1.0", "sha": "bbb2", "final": "false"}),
         (_images("1.0.0", "1.1.0", "1.2.0"), {"tag": "v1.2.0", "version": "1.2.0", "sha": "ccc1", "final": "true"}),
         (_images("1.3.0-rc1"), {}),  # a pre-release is never rebuilt, and no final image exists
         (_images(), {}),

@@ -229,8 +229,14 @@ jobs:
             echo "::notice::No published image yet, so nothing to rebuild for cortex $CORTEX_VERSION."
             exit 0
           fi
+          if [ "$(echo "$finals" | head -n1)" = "$tag" ]; then
+            final=true
+          else
+            echo "::notice::$tag is not the newest final release, so it does not move latest."
+            final=false
+          fi
           echo "Rebuilding $tag ($sha) for cortex $CORTEX_VERSION."
-          { echo "tag=$tag"; echo "version=${tag#v}"; echo "sha=$sha"; echo "final=true"; } >> "$GITHUB_OUTPUT"
+          { echo "tag=$tag"; echo "version=${tag#v}"; echo "sha=$sha"; echo "final=$final"; } >> "$GITHUB_OUTPUT"
 
   publish-image:
     runs-on: ubuntu-latest

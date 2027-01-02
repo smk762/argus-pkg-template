@@ -262,13 +262,14 @@ class Checks(unittest.TestCase):
                 subprocess.run(["bash", "--norc", "-e", "-c", script], env=env, check=True, capture_output=True)
                 return (Path(d) / "output").read_text(), (Path(d) / "pushed").read_text().split()
 
-        # v1.2.0 is tagged, but its release failed or is still running: it has no image to replace.
-        self.assertEqual(run(choose, ["1.0.0", "1.1.0"])[0], "tag=v1.1.0\nversion=1.1.0\nsha=b2\nfinal=true\n")
+        # v1.2.0 is tagged, but its release failed or is still running: it has no image to replace,
+        # and rebuilding v1.1.0 does not move `latest` since v1.1.0 is not the newest final tag.
+        self.assertEqual(run(choose, ["1.0.0", "1.1.0"])[0], "tag=v1.1.0\nversion=1.1.0\nsha=b2\nfinal=false\n")
         self.assertEqual(run(choose, ["1.0.0", "1.1.0", "1.2.0"])[0], "tag=v1.2.0\nversion=1.2.0\nsha=c1\nfinal=true\n")
         self.assertEqual(run(choose, [])[0], "")
         # ADR-0014. v1.2.0 has an image, but its commit is not on main.
         self.assertEqual(run(choose, ["1.1.0", "1.2.0"], unmerged="c1")[0],
-                         "tag=v1.1.0\nversion=1.1.0\nsha=b2\nfinal=true\n")
+                         "tag=v1.1.0\nversion=1.1.0\nsha=b2\nfinal=false\n")
         self.assertEqual(run(choose, ["1.1.0"], unmerged="b2")[0], "")  # the annotated tag's commit, not its own id
         [checkout] = [s for s in jobs["release-tag"]["steps"] if s.get("uses", "").startswith("actions/checkout")]
         self.assertEqual(checkout["with"]["fetch-depth"], 0)  # the check needs main's history
