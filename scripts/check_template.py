@@ -13,6 +13,7 @@
     the suite map on `dev`, never on `main`.
     The rendered pyproject.toml keeps `hypothesis` in its `dev` extra, and tests/conftest.py registers the
     `ci`, `dev` and `deep` profiles and loads one from `HYPOTHESIS_PROFILE`.
+    The rendered Dockerfile builds on `python:3.13-slim`, independent of `python_min`.
   * With --cortex-adr-template FILE as well: each render's docs/adr/0000-template.md is argus-cortex's
     docs/adr/0000-template.md (FILE). Line wrapping is ignored. Render with the default `author` /
     `github_owner` for this: the copy templates `deciders` and the owner in the ADR-0001 link.
@@ -208,6 +209,17 @@ def property_tests(rendered: Path) -> list[str]:
     return out
 
 
+def image_python(rendered: Path) -> list[str]:
+    try:
+        text = (rendered / "Dockerfile").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ["the render has no readable Dockerfile"]
+    if not re.search(r"^FROM python:3\.13-slim\s*$", text, re.MULTILINE):
+        first = next((line for line in text.splitlines() if line.startswith("FROM ")), "(no FROM)")
+        return [f"the rendered Dockerfile is `{first}`, not `FROM python:3.13-slim`"]
+    return []
+
+
 def adr_template_drift(rendered: Path, cortex: str) -> list[str]:
     try:
         ours = (rendered / "docs" / "adr" / "0000-template.md").read_text(encoding="utf-8")
@@ -239,6 +251,7 @@ def main(argv: list[str] | None = None) -> int:
         errors += [f"stock Jinja delimiter survived the render: {s}" for s in stray(d)]
         errors += seed(d)
         errors += property_tests(d)
+        errors += image_python(d)
         if cortex_adr is not None:
             errors += adr_template_drift(d, cortex_adr)
     for e in errors:

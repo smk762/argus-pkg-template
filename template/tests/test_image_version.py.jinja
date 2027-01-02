@@ -59,6 +59,12 @@ def test_the_image_is_built_from_the_commit_its_revision_label_names() -> None:
     assert f"org.opencontainers.image.revision={checkout['with']['ref']}" in meta["with"]["labels"]
 
 
+def test_the_image_runs_on_python_313() -> None:
+    """The suite runs images on 3.13; `python_min` is the package floor, not the image's Python."""
+    text = DOCKERFILE.read_text()
+    assert re.search(r"^FROM python:3\.13-slim\s*$", text, re.MULTILINE), text.splitlines()[0]
+
+
 def test_dockerfile_builds_the_wheel_with_the_version_arg() -> None:
     text = re.sub(r"\\\n", " ", DOCKERFILE.read_text())
     lines = text.splitlines()
