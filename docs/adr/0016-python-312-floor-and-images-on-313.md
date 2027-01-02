@@ -39,8 +39,8 @@ image's Python from it.
 `copier.yml` defaults `python_min` to `3.12` and offers `3.12` and `3.13`. `render.yml` renders both.
 `template/Dockerfile.jinja` is `FROM python:3.13-slim`. `scripts/check_template.py --rendered` fails a render
 whose Dockerfile is anything else. The generated `tests/test_image_version.py::test_the_image_runs_on_python_313`
-checks that every `FROM python:` in the package is 3.13, so a stage name, digest pin or `-slim-bookworm` still
-passes.
+fails when an official Python base in the package is not 3.13. A stage name, digest pin, ARG, or a
+non-Python image such as GDAL still passes.
 
 ## Consequences
 
