@@ -60,9 +60,17 @@ def test_the_image_is_built_from_the_commit_its_revision_label_names() -> None:
 
 
 def test_the_image_runs_on_python_313() -> None:
-    """The suite runs images on 3.13; `python_min` is the package floor, not the image's Python."""
-    text = DOCKERFILE.read_text()
-    assert re.search(r"^FROM python:3\.13-slim\s*$", text, re.MULTILINE), text.splitlines()[0]
+    """The suite runs images on 3.13; `python_min` is the package floor, not the image's Python.
+
+    A package may name the stage, pin a digest, or use `-slim-bookworm`. What it may not do is
+    build a Python base that is not 3.13. Stage aliases (`FROM base`) name no Python and are left alone.
+    """
+    froms = re.findall(r"^FROM\s+(\S+)", DOCKERFILE.read_text(), re.MULTILINE)
+    assert froms, "the Dockerfile has no FROM"
+    python_bases = [image for image in froms if image.startswith("python:")]
+    assert python_bases, froms
+    bad = [image for image in python_bases if not re.match(r"python:3\.13(?:-|@|$)", image)]
+    assert not bad, bad
 
 
 def test_dockerfile_builds_the_wheel_with_the_version_arg() -> None:
