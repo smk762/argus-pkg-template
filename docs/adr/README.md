@@ -30,5 +30,6 @@ accepted ADR is never edited: a change of mind is a new ADR that supersedes it, 
 | [0013](0013-only-the-newest-final-release-moves-latest.md) | Only the newest final release moves an image's `latest` | proposed | 2026-12-30 |
 | [0014](0014-a-release-tag-must-be-on-its-release-branch.md) | A tag publishes only from its release branch | proposed | 2026-12-31 |
 | [0015](0015-a-tag-without-release-notes-publishes-nothing.md) | A tag without release notes publishes nothing | proposed | 2027-01-01 |
+| [0016](0016-python-312-floor-and-images-on-313.md) | The package floor is 3.12, and every image runs on 3.13 | proposed | 2027-01-02 |
 
 `0000-template.md` is the template, not a decision.

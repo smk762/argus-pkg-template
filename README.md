@@ -73,7 +73,7 @@ Copier ever asks for `--trust` here, read what `copier.yml` gained first.
 | `author`            | `smk762`                         | Author in pyproject and LICENSE.                    |
 | `github_owner`      | `smk762`                         | GitHub owner used in links and the argus-ci workflow calls. |
 | `brand_mark`        | `false`                          | README title is the package lockup from argus-cortex `brand/` (light/dark). Turn on once `brand/packages/<name>/` exists. |
-| `python_min`        | `3.11`                           | Minimum Python; CI and release test it and the next minor. |
+| `python_min`        | `3.12`                           | Minimum Python; CI and release test it and the next minor. |
 | `has_cli`           | `true`                           | Adds a Typer `cli` extra + console script.          |
 | `cli_name`          | `project_name`                   | Console script name (asked only when `has_cli`).    |
 | `has_server`        | `false`                          | Adds a FastAPI `server` extra + Docker `CMD`.       |
@@ -162,7 +162,8 @@ this option conflicts once; later updates merge cleanly), make sure
 
 ## Python versions
 
-`python_min` sets `requires-python`, the Docker base image, ruff's target, and
-the versions CI and the release's `test-install` job run on: `python_min` and
-the next minor. The generated `tests/test_workflows.py` fails if a workflow
-names a Python outside `requires-python`.
+`python_min` sets `requires-python`, ruff's target, and the versions CI and
+the release's `test-install` job run on: `python_min` and the next minor.
+The image is `python:3.13-slim` whatever `python_min` is. The generated
+`tests/test_workflows.py` fails if a workflow names a Python outside
+`requires-python`.

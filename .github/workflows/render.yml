@@ -1,7 +1,7 @@
 name: render
 
 # The template's own CI. A broken Jinja expression only surfaces at scaffold time, so every PR renders
-# the template with has_cli and has_server on and off and python_min 3.11 and 3.12 (plus gpu_variant on,
+# the template with has_cli and has_server on and off and python_min 3.12 and 3.13 (plus gpu_variant on,
 # with and without a server), then lints and tests what it produced and runs actionlint on its workflows.
 # scripts/check_template.py also checks that every question has a default or a `when:`, that the
 # README questions table matches copier.yml, and that no stock `{{ }}` / `{% %}` survives a render.
@@ -33,11 +33,11 @@ jobs:
       matrix:
         has_cli: [true, false]
         has_server: [true, false]
-        python_min: ["3.11", "3.12"]
+        python_min: ["3.12", "3.13"]
         gpu_variant: [false]
         include:
-          - { has_cli: true, has_server: true, python_min: "3.11", gpu_variant: true }
-          - { has_cli: false, has_server: false, python_min: "3.12", gpu_variant: true }
+          - { has_cli: true, has_server: true, python_min: "3.12", gpu_variant: true }
+          - { has_cli: false, has_server: false, python_min: "3.13", gpu_variant: true }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
