@@ -60,10 +60,10 @@ github_owner:
 python_min:
   type: str
   help: "Minimum supported Python"
-  default: "3.11"
+  default: "3.12"
   choices:
-    - "3.11"
     - "3.12"
+    - "3.13"
 
 has_cli:
   type: bool

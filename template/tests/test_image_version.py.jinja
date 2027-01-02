@@ -59,6 +59,34 @@ def test_the_image_is_built_from_the_commit_its_revision_label_names() -> None:
     assert f"org.opencontainers.image.revision={checkout['with']['ref']}" in meta["with"]["labels"]
 
 
+def _docker_from_images(text: str) -> list[str]:
+    """Each FROM image, with `${ARG}` replaced by that ARG's default when the Dockerfile sets one."""
+    args = dict(re.findall(r"^ARG\s+([A-Za-z_][\w]*)=(\S+)", text, re.MULTILINE))
+    images = []
+    for raw in re.findall(r"^FROM\s+(?:--\S+\s+)*(\S+)", text, re.MULTILINE):
+        key = raw[2:-1] if raw.startswith("${") and raw.endswith("}") else raw[1:] if raw.startswith("$") else None
+        images.append(args.get(key, raw) if key else raw)
+    return images
+
+
+def _official_python_minor(image: str) -> str | None:
+    """`3.13` from `python:3.13-slim`, a digest pin, or `docker.io/library/python:3.13.2-slim`."""
+    match = re.search(r"(?:^|/)python:(\d+\.\d+)", image.split("@", 1)[0])
+    return match.group(1) if match else None
+
+
+def test_the_image_runs_on_python_313() -> None:
+    """The suite runs images on 3.13; `python_min` is the package floor, not the image's Python.
+
+    A package may name the stage, pin a digest, pass the base in an ARG, or use a non-Python
+    image such as GDAL. What it may not do is build an official Python base that is not 3.13.
+    """
+    images = _docker_from_images(DOCKERFILE.read_text())
+    assert images, "the Dockerfile has no FROM"
+    bad = [image for image in images if (minor := _official_python_minor(image)) and minor != "3.13"]
+    assert not bad, bad
+
+
 def test_dockerfile_builds_the_wheel_with_the_version_arg() -> None:
     text = re.sub(r"\\\n", " ", DOCKERFILE.read_text())
     lines = text.splitlines()
